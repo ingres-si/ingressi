@@ -2,10 +2,15 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
-## Upgrading to the next release
+## Upgrading to v2.12.0
 
+- **Default alert channels and bulk rule actions.** Alert channels can be marked as default (`isDefault`), and built-in rules (along with any rule set to **Default channels**, `useDefaultChannels: true`) notify them automatically without editing every rule. The Rules tab also supports selecting multiple rules to assign channels, enable or disable them in one action.
+- **Faster alert rule saves and history queries.** Batched alert episode resolution into one indexed query, bounded firing-alert event lookups, stopped loading recent history on non-history tabs and removed redundant page refreshes after alert actions so saving rules no longer stalls.
 - **Access lists for some paths** of a host (`pathAccessLists`, **Access → Access lists for paths**): requests to those paths must also pass the list's rules and Basic Auth. See [access-lists.md](access-lists.md#lists-for-some-paths-only). (#387)
 - **Changing a proxy host's access list needs `access_lists:write`.** A non-administrator used to need `access_lists:read` to choose one and nothing to remove one. Roles that should keep doing this need `access_lists:write`.
+- **AI analytics questions scope WAF rule questions to WAF-blocked traffic.** (#406)
+- **Caddy built with Go 1.27.4 security fixes**, refreshed compatibility pins and dependency updates. (#385, #405, #410, #411, #414)
+- Database migration `0067` adds `isDefault` to `alert_channels`, `useDefaultChannels` to `alert_rules` (setting existing built-in rules with no explicit channels to use default channels) and an index on `alert_events`; it runs on start.
 
 ## Upgrading to v2.11.1
 
