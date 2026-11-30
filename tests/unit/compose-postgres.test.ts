@@ -1,6 +1,6 @@
 /**
  * docker-compose.postgres.yml (documentation/postgresql.md and
- * ee/docs/high-availability.md, "PostgreSQL replicas"): PostgreSQL 17 with
+ * ee/docs/high-availability.md, "PostgreSQL replicas"): PostgreSQL 19 with
  * the C collation Ingressi requires, the web service on it, and a second
  * replica with its own data volume (its node id, src/lib/cluster-nodes.ts),
  * Caddy's logs read-write (whichever replica leads ingests and truncates
@@ -48,12 +48,13 @@ function web2Volumes(): string[] {
 }
 
 describe('docker-compose.postgres.yml', () => {
-  it('runs PostgreSQL 17 with the C collation, a health check and a volume, unpublished', () => {
-    expect(postgres).toContain('\n    image: postgres:17-alpine');
+  it('runs PostgreSQL 19 with the C collation, a health check and a volume, unpublished', () => {
+    expect(postgres).toContain('\n    image: postgres:19-alpine');
     expect(postgres).toContain('POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8');
     expect(postgres).toContain('POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?ERROR - POSTGRES_PASSWORD is required}');
     expect(postgres).toContain('pg_isready -U ingressi -d ingressi');
-    expect(postgres).toContain('- postgres-data:/var/lib/postgresql/data');
+    expect(postgres).toContain('- postgres-data:/var/lib/postgresql');
+    expect(postgres).not.toContain('- postgres-data:/var/lib/postgresql/data');
     expect(postgres).not.toMatch(/\n {4}(ports|container_name):/);
   });
 

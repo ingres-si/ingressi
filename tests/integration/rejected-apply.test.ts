@@ -237,7 +237,7 @@ describe('a bulk change (change batch) Caddy rejects', () => {
   it('is taken back as a whole: the apply at the end of the batch has the undo of every host in it', async () => {
     const first = await createProxyHost(host({ name: 'One', domains: ['one.example.com'], enabled: false }), ADMIN);
     const second = await createProxyHost(host({ name: 'Two', domains: ['two.example.com'], enabled: false }), ADMIN);
-    const before = await ctx.db.select().from(schema.proxyHosts);
+    const before = await ctx.db.select().from(schema.proxyHosts).orderBy(schema.proxyHosts.id);
     apply.mockClear();
 
     const acceptedBefore = await caddyAcceptedLastApply();
@@ -251,7 +251,7 @@ describe('a bulk change (change batch) Caddy rejects', () => {
     apply.mockRejectedValueOnce(rejected());
     const failure = await applyBatchOrUndo({ actorUserId: OPERATOR, acceptedBefore, undo });
     expect(failure).toEqual({ undone: true, message: expect.stringMatching(/the changes were not saved/) });
-    expect(await ctx.db.select().from(schema.proxyHosts)).toEqual(before);
+    expect(await ctx.db.select().from(schema.proxyHosts).orderBy(schema.proxyHosts.id)).toEqual(before);
     expect(apply).toHaveBeenCalledTimes(2);
   });
 

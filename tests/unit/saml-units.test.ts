@@ -47,8 +47,14 @@ describe('sign-ins in progress', () => {
     const db = createTestDb();
     const now = new Date().toISOString();
     const later = new Date(Date.now() + 60_000).toISOString();
-    for (let index = 0; index < LIMITS.pendingRequests; index += 1) {
-      await db.insert(schema.samlRequests).values({ providerId: 1, requestId: `_old${index}`, bindingHash: `h${index}`, callbackUrl: '/', createdAt: now, expiresAt: later });
+    for (let offset = 0; offset < LIMITS.pendingRequests; offset += 100) {
+      const end = Math.min(offset + 100, LIMITS.pendingRequests);
+      await db.insert(schema.samlRequests).values(
+        Array.from({ length: end - offset }, (_, i) => {
+          const index = offset + i;
+          return { providerId: 1, requestId: `_old${index}`, bindingHash: `h${index}`, callbackUrl: '/', createdAt: now, expiresAt: later };
+        })
+      );
     }
     await createPendingRequest(db, { providerId: 1, requestId: '_newest', callbackUrl: '/' });
     const rows = await db.select({ requestId: schema.samlRequests.requestId }).from(schema.samlRequests);
