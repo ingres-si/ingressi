@@ -31,14 +31,25 @@ function watchesEveryHost(scope: string): boolean {
 export async function loadAlertCoverage(): Promise<AlertCoverage> {
   const [rules, channels] = await Promise.all([
     appDb
-      .select({ type: alertRules.type, scope: alertRules.scope, channelIds: alertRules.channelIds })
+      .select({
+        type: alertRules.type,
+        scope: alertRules.scope,
+        channelIds: alertRules.channelIds,
+        useDefaultChannels: alertRules.useDefaultChannels,
+      })
       .from(alertRules)
       .where(eq(alertRules.enabled, true)),
-    appDb.select({ id: alertChannels.id }).from(alertChannels).where(eq(alertChannels.enabled, true)),
+    appDb
+      .select({ id: alertChannels.id, isDefault: alertChannels.isDefault })
+      .from(alertChannels)
+      .where(eq(alertChannels.enabled, true)),
   ]);
   const enabledChannels = new Set(channels.map((channel) => channel.id));
+  const hasEnabledDefault = channels.some((channel) => channel.isDefault);
   return {
     types: new Set(rules.filter((rule) => watchesEveryHost(rule.scope)).map((rule) => rule.type)),
-    notifying: rules.some((rule) => parseIds(rule.channelIds).some((id) => enabledChannels.has(id))),
+    notifying: rules.some((rule) =>
+      rule.useDefaultChannels ? hasEnabledDefault : parseIds(rule.channelIds).some((id) => enabledChannels.has(id))
+    ),
   };
 }

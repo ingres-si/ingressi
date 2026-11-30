@@ -114,7 +114,6 @@ export default function AlertsClient({
       }));
       if (result.ok) toast.success("Dismissed for everyone until it resolves");
       else toast.error(result.error);
-      router.refresh();
       setDismissing(null);
     });
   }
@@ -122,7 +121,10 @@ export default function AlertsClient({
   // Dismissed alerts and alerts of muted rules are listed, but do not need attention.
   const active = firing.filter((alert) => !alert.dismissal && !alert.mute).length;
   const enabledChannels = new Set(channels.filter((channel) => channel.enabled).map((channel) => channel.id));
-  const notifying = rules.some((rule) => rule.enabled && rule.channelIds.some((id) => enabledChannels.has(id)));
+  const hasEnabledDefault = channels.some((channel) => channel.enabled && channel.isDefault);
+  const notifying = rules.some(
+    (rule) => rule.enabled && (rule.useDefaultChannels ? hasEnabledDefault : rule.channelIds.some((id) => enabledChannels.has(id)))
+  );
 
   return (
     <div className="flex w-full min-w-0 flex-col gap-5">
@@ -167,8 +169,8 @@ export default function AlertsClient({
             }
           >
             {channels.length === 0
-              ? "They are listed here and under Needs attention on the overview. Add a channel, then choose it in the rules that should notify it."
-              : "No enabled rule notifies an enabled channel. Edit a rule and choose where its alerts go."}
+              ? "They are listed here and under Needs attention on the overview. Add a default channel and built-in rules will notify it automatically."
+              : "No enabled rule notifies an enabled channel. Mark a channel as default on the Channels tab, or assign channels on the Rules tab."}
           </Banner>
         )}
 

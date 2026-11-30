@@ -676,12 +676,14 @@ Every guard of a route, page or server action and the permission it checks. Rout
 | `ee/ai/ui/tuning-actions.ts` | `run` | `waf:write` |
 | `ee/alerting/ui/actions.ts` | `saveAlertChannelAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `setAlertChannelEnabledAction` | `alerts:write` |
+| `ee/alerting/ui/actions.ts` | `setAlertChannelDefaultAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `deleteAlertChannelAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `testAlertChannelAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `testAlertChannelDraftAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `saveAlertRuleAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `setAlertRuleEnabledAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `deleteAlertRuleAction` | `alerts:write` |
+| `ee/alerting/ui/actions.ts` | `bulkAlertRulesAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `silenceAlertAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `endAlertSilenceAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `saveAiSettingsAction` | `ai:write` |

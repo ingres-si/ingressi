@@ -18,11 +18,13 @@ vi.mock('@/ee/alerting/ui/actions', () => ({
   saveAlertChannelAction: vi.fn(),
   deleteAlertChannelAction: vi.fn(),
   setAlertChannelEnabledAction: vi.fn(),
+  setAlertChannelDefaultAction: vi.fn(),
   testAlertChannelAction: vi.fn(),
   testAlertChannelDraftAction: vi.fn(),
   saveAlertRuleAction: vi.fn(),
   deleteAlertRuleAction: vi.fn(),
   setAlertRuleEnabledAction: vi.fn(),
+  bulkAlertRulesAction: vi.fn(),
   silenceAlertAction: vi.fn(),
   endAlertSilenceAction: vi.fn(),
   saveAiSettingsAction: vi.fn(),
@@ -52,12 +54,12 @@ import { textContent } from '../helpers/text';
 const stamp = '2026-10-02T10:00:00.000Z';
 const now = Date.parse('2026-10-02T11:00:00.000Z');
 const channels: AlertChannelView[] = [
-  { id: 1, name: 'Ops mail', type: 'email', enabled: true, config: { host: 'smtp.example.com', port: 587, secure: false, user: 'alerts', from: 'a@example.com', to: ['ops@example.com'], hasPassword: true }, lastDeliveryAt: stamp, lastDeliveryError: null, createdAt: stamp, updatedAt: stamp },
-  { id: 2, name: 'Ops Slack', type: 'slack', enabled: true, config: { hasWebhookUrl: true, webhookUrlHint: 'https://hooks.slack.com' }, lastDeliveryAt: stamp, lastDeliveryError: 'The endpoint answered with HTTP 404', createdAt: stamp, updatedAt: stamp },
+  { id: 1, name: 'Ops mail', type: 'email', enabled: true, isDefault: false, config: { host: 'smtp.example.com', port: 587, secure: false, user: 'alerts', from: 'a@example.com', to: ['ops@example.com'], hasPassword: true }, lastDeliveryAt: stamp, lastDeliveryError: null, createdAt: stamp, updatedAt: stamp },
+  { id: 2, name: 'Ops Slack', type: 'slack', enabled: true, isDefault: false, config: { hasWebhookUrl: true, webhookUrlHint: 'https://hooks.slack.com' }, lastDeliveryAt: stamp, lastDeliveryError: 'The endpoint answered with HTTP 404', createdAt: stamp, updatedAt: stamp },
 ];
 const rules: AlertRuleView[] = [
-  { id: 1, builtIn: 'certificates', name: 'Certificates', type: 'cert_expiring', enabled: true, params: { days: 14, includeClientCertificates: true }, channelIds: [1], cooldownMinutes: 1440, notifyOnResolve: true, explain: false, scope: { type: 'all' }, scopeLabel: 'All certificates, client certificates too', forMinutes: 0, firing: [], pending: [], lastFiredAt: null, mute: null, createdAt: stamp, updatedAt: stamp },
-  { id: 2, builtIn: null, name: 'Upstreams', type: 'upstream_down', enabled: true, params: { minFails: 1 }, channelIds: [2], cooldownMinutes: 60, notifyOnResolve: true, explain: true, scope: { type: 'hosts', proxyHostIds: [4] }, scopeLabel: 'Upstreams of 1 proxy host', forMinutes: 5, firing: [{ subjectKey: 'upstream:10.0.0.5:8080', title: 'Upstream 10.0.0.5:8080 failing', firedAt: stamp }], pending: [], lastFiredAt: stamp, mute: null, createdAt: stamp, updatedAt: stamp },
+  { id: 1, builtIn: 'certificates', name: 'Certificates', type: 'cert_expiring', enabled: true, params: { days: 14, includeClientCertificates: true }, channelIds: [1], useDefaultChannels: false, cooldownMinutes: 1440, notifyOnResolve: true, explain: false, scope: { type: 'all' }, scopeLabel: 'All certificates, client certificates too', forMinutes: 0, firing: [], pending: [], lastFiredAt: null, mute: null, createdAt: stamp, updatedAt: stamp },
+  { id: 2, builtIn: null, name: 'Upstreams', type: 'upstream_down', enabled: true, params: { minFails: 1 }, channelIds: [2], useDefaultChannels: false, cooldownMinutes: 60, notifyOnResolve: true, explain: true, scope: { type: 'hosts', proxyHostIds: [4] }, scopeLabel: 'Upstreams of 1 proxy host', forMinutes: 5, firing: [{ subjectKey: 'upstream:10.0.0.5:8080', title: 'Upstream 10.0.0.5:8080 failing', firedAt: stamp }], pending: [], lastFiredAt: stamp, mute: null, createdAt: stamp, updatedAt: stamp },
 ];
 const events: AlertEventView[] = [
   { id: 1, ruleId: 2, ruleName: 'Upstreams', ruleType: 'upstream_down', subjectKey: 'upstream:10.0.0.5:8080', status: 'firing', severity: 'critical', title: 'Upstream 10.0.0.5:8080 is failing', message: 'Check it.', explanation: 'The backend stopped answering.', notified: true, deliveries: [{ channelId: 2, channelName: 'Ops Slack', ok: false, error: 'The endpoint answered with HTTP 404' }], createdAt: stamp, resolvedAt: null, silenced: null },
@@ -304,6 +306,30 @@ describe('Alerts page', () => {
     const html = render('channels', { channels: [] });
     expect(html).toContain('A channel is where alerts are sent');
     expect(html.match(/Add channel</g)?.length).toBe(1);
+  });
+
+  it('shows default channel inheritance, default toggle and bulk selection controls', () => {
+    const defaultChannels = [{ ...channels[0], isDefault: true }, channels[1]];
+    const defaultRules = [{ ...rules[0], channelIds: [], useDefaultChannels: true }, rules[1]];
+
+    const rulesHtml = render('rules', { channels: defaultChannels, rules: defaultRules });
+    expect(rulesHtml).toContain('>Default<');
+    expect(rulesHtml).toContain('Ops mail');
+    expect(rulesHtml).toContain('aria-label="Select all rules on this page"');
+    expect(rulesHtml).toContain('aria-label="Select rule Certificates"');
+    expect(rulesHtml).not.toContain('Alerts are not sent anywhere');
+
+    const noDefaultRulesHtml = render('rules', { channels, rules: [{ ...rules[0], channelIds: [], useDefaultChannels: true }] });
+    expect(noDefaultRulesHtml).toContain('Default (none set)');
+    expect(noDefaultRulesHtml).toContain('Alerts are not sent anywhere');
+
+    const readerRulesHtml = render('rules', { channels: defaultChannels, rules: defaultRules, canWrite: false });
+    expect(readerRulesHtml).not.toContain('aria-label="Select all rules on this page"');
+
+    const channelsHtml = render('channels', { channels: defaultChannels, rules: defaultRules });
+    expect(channelsHtml).toContain('aria-label="Default: Ops mail"');
+    expect(channelsHtml).toContain('>Default<');
+    expect(channelsHtml).toContain('1 rule');
   });
 
   it('lets an admin configure, preview and send the digest, on the Channels tab', () => {

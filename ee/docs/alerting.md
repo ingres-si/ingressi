@@ -21,7 +21,7 @@ Code: `ee/alerting/` (Elastic License 2.0).
 
 ## Built-in rules
 
-Every install has these rules (`builtIn` set in the API). They start without channels: what they find is listed on the Alerts page and under Needs attention, and nothing is sent until you choose channels in them.
+Every install has these rules (`builtIn` set in the API). They start configured to use default channels (`useDefaultChannels: true`): until a channel is marked as default (or custom channels are chosen on a rule), what they find is listed on the Alerts page and under Needs attention, and nothing is sent externally. Once one or more channels are marked as default (`isDefault: true`), every rule using default channels notifies them automatically.
 
 | Rule | Type | Starts |
 | --- | --- | --- |

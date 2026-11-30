@@ -99,4 +99,54 @@ test.describe('Alerts', () => {
     expect(settings.status()).toBe(200);
     expect(await settings.json()).toMatchObject({ timeoutSeconds: 60 });
   });
+
+  test('a default channel applies to built-in rules automatically, and bulk actions update selected rules', async ({ page }) => {
+    const stamp = Date.now();
+    const channelName = `E2E Default ${stamp}`;
+    const origin = { Origin: 'http://localhost:3000' };
+
+    await page.goto('/alerts?tab=channels');
+    await page.getByRole('button', { name: 'Add channel' }).first().click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: 'Channel type' }).click();
+    await page.getByRole('option', { name: 'Webhook' }).click();
+    await dialog.getByLabel('Name').fill(channelName);
+    await dialog.getByLabel('URL', { exact: true }).fill('http://127.0.0.1:9/e2e-default');
+    const defaultSwitch = dialog.getByRole('switch', { name: 'Use as default channel' });
+    if ((await defaultSwitch.getAttribute('aria-checked')) !== 'true') {
+      await defaultSwitch.click();
+    }
+    await dialog.getByRole('button', { name: 'Create' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const channels = (await (await page.request.get('/api/v1/alert-channels')).json()) as { id: number; name: string; isDefault: boolean }[];
+    const created = channels.find((entry) => entry.name === channelName);
+    expect(created?.isDefault).toBe(true);
+
+    try {
+      // Built-in rules inherit the default channel without editing each rule.
+      await page.goto('/alerts?tab=rules');
+      const certRow = page.getByRole('row').filter({ hasText: 'Certificates expiring or not renewed' });
+      await expect(certRow).toContainText('Default');
+      await expect(certRow).toContainText(channelName);
+
+      // Bulk-disable two rules, then bulk-enable them again in one action.
+      await page.getByRole('checkbox', { name: 'Select rule Certificates expiring or not renewed' }).click();
+      await page.getByRole('checkbox', { name: 'Select rule Server errors' }).click();
+      await expect(page.getByText('2 rules selected')).toBeVisible();
+      await page.getByRole('button', { name: 'Disable' }).click();
+      await expect(page.getByRole('switch', { name: 'Enabled: Certificates expiring or not renewed' })).toHaveAttribute('aria-checked', 'false');
+      await expect(page.getByRole('switch', { name: 'Enabled: Server errors' })).toHaveAttribute('aria-checked', 'false');
+
+      await page.getByRole('checkbox', { name: 'Select rule Certificates expiring or not renewed' }).click();
+      await page.getByRole('checkbox', { name: 'Select rule Server errors' }).click();
+      await page.getByRole('button', { name: 'Enable' }).click();
+      await expect(page.getByRole('switch', { name: 'Enabled: Certificates expiring or not renewed' })).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByRole('switch', { name: 'Enabled: Server errors' })).toHaveAttribute('aria-checked', 'true');
+    } finally {
+      if (created) {
+        await page.request.delete(`/api/v1/alert-channels/${created.id}`, { headers: origin });
+      }
+    }
+  });
 });

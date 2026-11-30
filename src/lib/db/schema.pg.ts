@@ -676,6 +676,8 @@ export const alertChannels = pgTable("alert_channels", {
   name: text("name").notNull(),
   type: text("type").notNull(),
   enabled: boolean("enabled").notNull().default(true),
+  /** Default channels are automatically notified by rules with useDefaultChannels enabled. */
+  isDefault: boolean("isDefault").notNull().default(false),
   config: text("config").notNull().default("{}"),
   secrets: text("secrets"),
   lastDeliveryAt: text("lastDeliveryAt"),
@@ -696,8 +698,10 @@ export const alertRules = pgTable("alert_rules", {
   type: text("type").notNull(),
   enabled: boolean("enabled").notNull().default(true),
   params: text("params").notNull().default("{}"),
-  /** JSON array of alert_channels ids. */
+  /** JSON array of alert_channels ids (used when useDefaultChannels is false). */
   channelIds: text("channelIds").notNull().default("[]"),
+  /** When true, notifies every enabled default channel instead of channelIds. */
+  useDefaultChannels: boolean("useDefaultChannels").notNull().default(false),
   cooldownMinutes: integer("cooldownMinutes").notNull().default(60),
   notifyOnResolve: boolean("notifyOnResolve").notNull().default(true),
   /** Ask the configured AI provider for a plain-language explanation (ai_analyst). */
@@ -762,7 +766,8 @@ export const alertEvents = pgTable(
   },
   (table) => ({
     createdAtIdx: index("alert_events_created_at_idx").on(table.createdAt),
-    ruleIdx: index("alert_events_rule_idx").on(table.ruleId)
+    ruleIdx: index("alert_events_rule_idx").on(table.ruleId),
+    ruleSubjectIdIdx: index("alert_events_rule_subject_id_idx").on(table.ruleId, table.subjectKey, table.id)
   })
 );
 

@@ -8,7 +8,7 @@
  * leave this module except to deliver a notification: the API and the
  * dashboard get `has*` flags and, for URLs, the scheme and host only.
  */
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { appDb, nowIso, toIso } from "@/src/lib/db";
 import { alertChannels, alertRules } from "@/src/lib/db/schema";
 import { decryptSecret, encryptSecret } from "@/src/lib/secret";
@@ -340,6 +340,7 @@ export function toAlertChannelView(row: ChannelRow): AlertChannelView {
     name: row.name,
     type,
     enabled: row.enabled,
+    isDefault: row.isDefault,
     config: toConfigView(type, parseJsonObject(row.config), tryDecryptSecrets(row)),
     lastDeliveryAt: row.lastDeliveryAt ? toIso(row.lastDeliveryAt) : null,
     lastDeliveryError: row.lastDeliveryError ?? null,
@@ -365,12 +366,19 @@ export async function getAlertChannel(id: number): Promise<AlertChannelView | nu
 
 /** Types of the given channels; unknown ids are rejected. */
 export async function getChannelTypes(ids: readonly number[]): Promise<Map<number, ChannelType>> {
-  const rows = ids.length === 0 ? [] : await appDb.select({ id: alertChannels.id, type: alertChannels.type }).from(alertChannels);
+  const uniqueIds = [...new Set(ids)];
+  const rows =
+    uniqueIds.length === 0
+      ? []
+      : await appDb
+          .select({ id: alertChannels.id, type: alertChannels.type })
+          .from(alertChannels)
+          .where(inArray(alertChannels.id, uniqueIds));
   const types = new Map<number, ChannelType>();
   for (const row of rows) {
-    if (ids.includes(row.id) && isChannelType(row.type)) types.set(row.id, row.type);
+    if (isChannelType(row.type)) types.set(row.id, row.type);
   }
-  for (const id of ids) {
+  for (const id of uniqueIds) {
     if (!types.has(id)) throw new ApiValidationError(`Alert channel ${id} does not exist`);
   }
   return types;
@@ -384,9 +392,10 @@ function readChannelType(value: unknown): ChannelType {
 export async function createAlertChannel(body: unknown, actorUserId: number): Promise<AlertChannelView> {
   const record = requireObject(body, "Request body");
   const type = readChannelType(record.type);
-  rejectUnknownKeys(record, ["name", "type", "enabled", "config"], "the channel");
+  rejectUnknownKeys(record, ["name", "type", "enabled", "isDefault", "config"], "the channel");
   const name = readName(record.name);
   const enabled = readBoolean(record.enabled, "enabled", true);
+  const isDefault = readBoolean(record.isDefault, "isDefault", false);
   const settings = normalizeChannelSettings(type, requireObject(record.config ?? {}, "config"), null);
   const now = nowIso();
   const [row] = await appDb
@@ -395,6 +404,7 @@ export async function createAlertChannel(body: unknown, actorUserId: number): Pr
       name,
       type,
       enabled,
+      isDefault,
       config: JSON.stringify(settings.config),
       secrets: encryptSecrets(settings.secrets),
       createdAt: now,
@@ -407,7 +417,7 @@ export async function createAlertChannel(body: unknown, actorUserId: number): Pr
     entityType: "alert_channel",
     entityId: row.id,
     summary: `Created ${CHANNEL_TYPE_LABELS[type]} alert channel "${name}"`,
-    data: { type, name, enabled },
+    data: { type, name, enabled, isDefault },
   });
   return toAlertChannelView(row);
 }
@@ -417,12 +427,13 @@ export async function updateAlertChannel(id: number, body: unknown, actorUserId:
   if (!row) throw notFound();
   const type = readChannelType(row.type);
   const record = requireObject(body, "Request body");
-  rejectUnknownKeys(record, ["name", "type", "enabled", "config"], "the channel");
+  rejectUnknownKeys(record, ["name", "type", "enabled", "isDefault", "config"], "the channel");
   if (record.type !== undefined && record.type !== type) {
     throw new ApiValidationError("The type of an alert channel cannot be changed; create a new channel instead");
   }
   const name = record.name !== undefined ? readName(record.name) : row.name;
   const enabled = readBoolean(record.enabled, "enabled", row.enabled);
+  const isDefault = readBoolean(record.isDefault, "isDefault", row.isDefault);
   let config = row.config;
   let secrets = row.secrets;
   if (record.config !== undefined) {
@@ -436,7 +447,7 @@ export async function updateAlertChannel(id: number, body: unknown, actorUserId:
   }
   const [updated] = await appDb
     .update(alertChannels)
-    .set({ name, enabled, config, secrets, updatedAt: nowIso() })
+    .set({ name, enabled, isDefault, config, secrets, updatedAt: nowIso() })
     .where(eq(alertChannels.id, id))
     .returning();
   await logAuditEvent({
@@ -445,7 +456,7 @@ export async function updateAlertChannel(id: number, body: unknown, actorUserId:
     entityType: "alert_channel",
     entityId: id,
     summary: `Updated ${CHANNEL_TYPE_LABELS[type]} alert channel "${name}"`,
-    data: { type, name, enabled, fields: Object.keys(isPlainObject(record.config) ? record.config : {}) },
+    data: { type, name, enabled, isDefault, fields: Object.keys(isPlainObject(record.config) ? record.config : {}) },
   });
   return toAlertChannelView(updated);
 }
@@ -457,7 +468,7 @@ export async function updateAlertChannel(id: number, body: unknown, actorUserId:
  */
 export async function draftChannelRow(id: number | null, body: unknown): Promise<ChannelRow> {
   const record = requireObject(body, "Request body");
-  rejectUnknownKeys(record, ["name", "type", "enabled", "config"], "the channel");
+  rejectUnknownKeys(record, ["name", "type", "enabled", "isDefault", "config"], "the channel");
   const row = id === null ? null : await getChannelRow(id);
   if (id !== null && !row) throw notFound();
   const type = row ? readChannelType(row.type) : readChannelType(record.type);
@@ -473,6 +484,7 @@ export async function draftChannelRow(id: number | null, body: unknown): Promise
     name,
     type,
     enabled: true,
+    isDefault: row?.isDefault ?? false,
     config: JSON.stringify(settings.config),
     secrets: encryptSecrets(settings.secrets),
     lastDeliveryAt: row?.lastDeliveryAt ?? null,
@@ -482,11 +494,15 @@ export async function draftChannelRow(id: number | null, body: unknown): Promise
   };
 }
 
-/** Rules that notify the channel, by name. */
+/** Rules that explicitly notify the channel, by name. */
 async function rulesUsingChannel(id: number): Promise<string[]> {
-  const rules = await appDb.select({ name: alertRules.name, channelIds: alertRules.channelIds }).from(alertRules).orderBy(alertRules.id);
+  const rules = await appDb
+    .select({ name: alertRules.name, channelIds: alertRules.channelIds, useDefaultChannels: alertRules.useDefaultChannels })
+    .from(alertRules)
+    .orderBy(alertRules.id);
   return rules
     .filter((rule) => {
+      if (rule.useDefaultChannels) return false;
       try {
         const ids = JSON.parse(rule.channelIds);
         return Array.isArray(ids) && ids.includes(id);
@@ -498,14 +514,19 @@ async function rulesUsingChannel(id: number): Promise<string[]> {
 }
 
 export async function deleteAlertChannel(id: number, actorUserId: number): Promise<void> {
-  const row = await getChannelRow(id);
-  if (!row) throw notFound();
+  const row = await appDb.transaction(async (tx) => {
+    const [existing] = await tx.select().from(alertChannels).where(eq(alertChannels.id, id));
+    if (!existing) throw notFound();
+    const users = await rulesUsingChannel(id);
+    if (users.length > 0) {
+      throw new ApiConflictError(
+        `The channel is used by ${users.length === 1 ? "rule" : "rules"} ${users.map((name) => `"${name}"`).join(", ")}; delete those rules or remove the channel from them first`
+      );
+    }
+    await tx.delete(alertChannels).where(eq(alertChannels.id, id));
+    return existing;
+  });
   const type = readChannelType(row.type);
-  const users = await rulesUsingChannel(id);
-  if (users.length > 0) {
-    throw new ApiConflictError(`The channel is used by ${users.length === 1 ? "rule" : "rules"} ${users.map((name) => `"${name}"`).join(", ")}; delete those rules or remove the channel from them first`);
-  }
-  await appDb.delete(alertChannels).where(eq(alertChannels.id, id));
   await logAuditEvent({
     userId: actorUserId,
     action: "alert_channel_deleted",
@@ -557,9 +578,18 @@ export function resolveChannel(row: ChannelRow): ResolvedChannel {
 }
 
 export async function getChannelRows(ids: readonly number[]): Promise<ChannelRow[]> {
-  if (ids.length === 0) return [];
-  const rows = await appDb.select().from(alertChannels);
-  return rows.filter((row) => ids.includes(row.id));
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length === 0) return [];
+  return await appDb.select().from(alertChannels).where(inArray(alertChannels.id, uniqueIds));
+}
+
+/** Enabled channels marked as default, notified by rules with useDefaultChannels. */
+export async function getEnabledDefaultChannelRows(): Promise<ChannelRow[]> {
+  return await appDb
+    .select()
+    .from(alertChannels)
+    .where(and(eq(alertChannels.isDefault, true), eq(alertChannels.enabled, true)))
+    .orderBy(asc(alertChannels.id));
 }
 
 export async function getChannelRowForTest(id: number): Promise<ChannelRow> {

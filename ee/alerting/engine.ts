@@ -22,12 +22,12 @@
  *   notice follows either. A dismissal until the subject resolves ends when
  *   it resolves. Each run first prunes the mutes and dismissals that ended.
  */
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { appDb } from "@/src/lib/db";
 import { alertEvents, alertRuleStates } from "@/src/lib/db/schema";
 import { desc } from "@/src/lib/db/ops";
 import { explainAlert } from "@/ee/ai/explain";
-import { ChannelSecretsUnavailableError, getChannelRows, recordChannelDelivery, resolveChannel } from "./channels";
+import { ChannelSecretsUnavailableError, getChannelRows, getEnabledDefaultChannelRows, recordChannelDelivery, resolveChannel } from "./channels";
 import { deliverToChannel, type DeliveryResult } from "./deliver";
 import { evaluateRule, type Evaluation, type Finding } from "./evaluators";
 import { pruneAlertEvents } from "./events";
@@ -130,6 +130,7 @@ async function applyTransitions(rule: StoredRule, evaluation: OkEvaluation, chan
   const resolveChannels = rule.notifyOnResolve ? channels : channels.filter((channel) => channel.type === "pagerduty");
   const transitions: Transition[] = [];
   const seen = new Set<string>();
+  const touchedStateIds: number[] = [];
   let fired = 0;
   let resolved = 0;
 
@@ -138,10 +139,7 @@ async function applyTransitions(rule: StoredRule, evaluation: OkEvaluation, chan
     seen.add(finding.subjectKey);
     const state = byKey.get(finding.subjectKey);
     if (state?.status === "firing") {
-      await appDb
-        .update(alertRuleStates)
-        .set({ lastEvaluatedAt: at })
-        .where(eq(alertRuleStates.id, state.id));
+      touchedStateIds.push(state.id);
       continue;
     }
     if (forMs > 0) {
@@ -163,7 +161,7 @@ async function applyTransitions(rule: StoredRule, evaluation: OkEvaluation, chan
         continue;
       }
       if (now.getTime() - since < forMs) {
-        await appDb.update(alertRuleStates).set({ lastEvaluatedAt: at }).where(eq(alertRuleStates.id, state!.id));
+        touchedStateIds.push(state!.id);
         continue;
       }
     }
@@ -253,6 +251,15 @@ async function applyTransitions(rule: StoredRule, evaluation: OkEvaluation, chan
     }
   }
 
+  if (touchedStateIds.length > 0) {
+    for (let offset = 0; offset < touchedStateIds.length; offset += 200) {
+      await appDb
+        .update(alertRuleStates)
+        .set({ lastEvaluatedAt: at })
+        .where(inArray(alertRuleStates.id, touchedStateIds.slice(offset, offset + 200)));
+    }
+  }
+
   // Resolved subjects only matter while their cooldown runs.
   await appDb
     .delete(alertRuleStates)
@@ -326,9 +333,13 @@ export async function runAlertEvaluation(
   const summary: EvaluationSummary = { rules: 0, skipped: 0, fired: 0, resolved: 0, notifications: 0 };
   const pending: Promise<number>[] = [];
   await pruneAlertSilences(now).catch(() => undefined);
-  const silences = await loadActiveSilences(now);
+  const [silences, defaultChannels, enabledRules] = await Promise.all([
+    loadActiveSilences(now),
+    getEnabledDefaultChannelRows(),
+    listEnabledRules(),
+  ]);
 
-  for (const rule of await listEnabledRules()) {
+  for (const rule of enabledRules) {
     summary.rules += 1;
     let evaluation;
     try {
@@ -342,7 +353,9 @@ export async function runAlertEvaluation(
       summary.skipped += 1;
       continue;
     }
-    const channels = (await getChannelRows(rule.channelIds)).filter((channel) => channel.enabled);
+    const channels = rule.useDefaultChannels
+      ? defaultChannels
+      : (await getChannelRows(rule.channelIds)).filter((channel) => channel.enabled);
     const { transitions, fired, resolved } = await applyTransitions(rule, evaluation, channels, silences, now);
     summary.fired += fired;
     summary.resolved += resolved;

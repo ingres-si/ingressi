@@ -106,6 +106,13 @@
       "when": 1793705840156,
       "tag": "0066_access_list_skip_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1795996093898,
+      "tag": "0067_alert_default_channels",
+      "breakpoints": true
     }
   ]
 }

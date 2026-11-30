@@ -47,7 +47,9 @@ export default async function AlertsPage({ searchParams }: PageProps) {
     listAlertChannels(),
     listAlertRules(),
     listFiringAlerts(),
-    listAlertEvents({ page: 1, perPage: RECENT_EVENTS }),
+    tab === "history"
+      ? listAlertEvents({ page: 1, perPage: RECENT_EVENTS })
+      : Promise.resolve({ events: [], total: 0, page: 1, perPage: RECENT_EVENTS }),
     tab === "history" ? historyPage(page) : Promise.resolve({ events: [], total: 0, page: 1, perPage: HISTORY_PER_PAGE }),
     // Only the hosts the user may read are offered and named.
     can(access, "proxy_hosts:read")

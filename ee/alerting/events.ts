@@ -2,12 +2,12 @@
 /**
  * Alert history (firing and resolved transitions).
  */
-import { and, count, eq, gt, inArray, lt, max } from "drizzle-orm";
+import { and, count, eq, inArray, lt, max, sql } from "drizzle-orm";
 import { appDb, toIso } from "@/src/lib/db";
 import { alertEvents, alertRules, alertRuleStates } from "@/src/lib/db/schema";
 import { isRuleType, type AlertEventView, type FiringAlertView, type RuleType, type Severity } from "./types";
 import { issueLinks } from "./links";
-import { asc, desc } from "@/src/lib/db/ops";
+import { desc, execRaw } from "@/src/lib/db/ops";
 import { loadActiveSilences, silenceViewsByTarget, subjectId } from "./silences";
 
 type EventRow = typeof alertEvents.$inferSelect;
@@ -55,15 +55,34 @@ export function toAlertEventView(row: EventRow, resolvedAt: string | null = null
 /** For each firing event, when the same rule and subject next resolved (the end of that episode). */
 async function resolutionsOf(rows: EventRow[]): Promise<Map<number, string>> {
   const result = new Map<number, string>();
-  for (const row of rows) {
-    if (row.status !== "firing") continue;
-    const [next] = await appDb
-      .select({ status: alertEvents.status, createdAt: alertEvents.createdAt })
-      .from(alertEvents)
-      .where(and(eq(alertEvents.ruleId, row.ruleId), eq(alertEvents.subjectKey, row.subjectKey), gt(alertEvents.id, row.id)))
-      .orderBy(asc(alertEvents.id))
-      .limit(1);
-    if (next?.status === "resolved") result.set(row.id, toIso(next.createdAt)!);
+  const firingIds = rows.filter((row) => row.status === "firing").map((row) => row.id);
+  if (firingIds.length === 0) return result;
+  for (let offset = 0; offset < firingIds.length; offset += 200) {
+    const chunk = firingIds.slice(offset, offset + 200);
+    const idList = sql.join(
+      chunk.map((id) => sql`${id}`),
+      sql`, `
+    );
+    const resolved = await execRaw<{ firingId: number; status: string; createdAt: string }>(
+      sql`
+        SELECT f."id" AS "firingId", n."status" AS "status", n."createdAt" AS "createdAt"
+        FROM "alert_events" f
+        JOIN "alert_events" n ON n."id" = (
+          SELECT MIN(n2."id")
+          FROM "alert_events" n2
+          WHERE n2."ruleId" = f."ruleId"
+            AND n2."subjectKey" = f."subjectKey"
+            AND n2."id" > f."id"
+        )
+        WHERE f."id" IN (${idList})
+      `,
+      appDb
+    );
+    for (const row of resolved) {
+      if (row.status === "resolved" && row.createdAt) {
+        result.set(Number(row.firingId), toIso(row.createdAt)!);
+      }
+    }
   }
   return result;
 }
@@ -120,16 +139,30 @@ export async function listFiringAlerts(): Promise<FiringAlertView[]> {
     .innerJoin(alertRules, eq(alertRules.id, alertRuleStates.ruleId))
     .where(and(eq(alertRuleStates.status, "firing"), eq(alertRules.enabled, true)));
   if (states.length === 0) return [];
+  const activeKeys = new Set(states.map((state) => subjectId(state.ruleId, state.subjectKey)));
   const ruleIds = [...new Set(states.map((state) => state.ruleId))];
-  const events = await appDb
-    .select()
-    .from(alertEvents)
-    .where(and(inArray(alertEvents.ruleId, ruleIds), eq(alertEvents.status, "firing")))
-    .orderBy(desc(alertEvents.id));
+  const subjectKeys = [...new Set(states.map((state) => state.subjectKey))];
+  const latestIds: number[] = [];
+  for (let offset = 0; offset < subjectKeys.length; offset += 200) {
+    const chunk = subjectKeys.slice(offset, offset + 200);
+    const rows = await appDb
+      .select({ ruleId: alertEvents.ruleId, subjectKey: alertEvents.subjectKey, id: max(alertEvents.id) })
+      .from(alertEvents)
+      .where(and(inArray(alertEvents.ruleId, ruleIds), inArray(alertEvents.subjectKey, chunk), eq(alertEvents.status, "firing")))
+      .groupBy(alertEvents.ruleId, alertEvents.subjectKey);
+    for (const row of rows) {
+      if (row.id !== null && activeKeys.has(subjectId(row.ruleId, row.subjectKey))) {
+        latestIds.push(Number(row.id));
+      }
+    }
+  }
   const latest = new Map<string, EventRow>();
-  for (const event of events) {
-    const key = subjectId(event.ruleId, event.subjectKey);
-    if (!latest.has(key)) latest.set(key, event);
+  for (let offset = 0; offset < latestIds.length; offset += 200) {
+    const chunk = latestIds.slice(offset, offset + 200);
+    const events = await appDb.select().from(alertEvents).where(inArray(alertEvents.id, chunk));
+    for (const event of events) {
+      latest.set(subjectId(event.ruleId, event.subjectKey), event);
+    }
   }
   const silences = await silenceViewsByTarget();
   const rank: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };

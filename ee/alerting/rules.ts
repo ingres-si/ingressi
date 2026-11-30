@@ -2,14 +2,14 @@
 /**
  * Alert rules: what to watch, where to send it, how often at most.
  */
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { appDb, nowIso, toIso } from "@/src/lib/db";
-import { alertRules, alertRuleStates, proxyHosts } from "@/src/lib/db/schema";
+import { alertRules, alertRuleStates, alertSilences, proxyHosts } from "@/src/lib/db/schema";
 import { logAuditEvent } from "@/src/lib/audit";
 import { ApiClientError, ApiValidationError } from "@/src/lib/api-errors";
 import { getChannelTypes } from "./channels";
 import { lastFiredAtByRule } from "./events";
-import { deleteRuleDismissalsUntilResolved, deleteRuleSilences, silenceViewsByTarget } from "./silences";
+import { silenceViewsByTarget } from "./silences";
 import {
   DEFAULT_RULE_PARAMS,
   FOR_DURATION_RULE_TYPES,
@@ -47,6 +47,7 @@ export type StoredRule = {
   enabled: boolean;
   params: RuleParams[RuleType];
   channelIds: number[];
+  useDefaultChannels: boolean;
   cooldownMinutes: number;
   notifyOnResolve: boolean;
   explain: boolean;
@@ -56,7 +57,8 @@ export type StoredRule = {
 
 const MAX_CHANNELS_PER_RULE = 20;
 const MAX_COOLDOWN_MINUTES = 7 * 24 * 60;
-const RULE_FIELDS = ["name", "type", "enabled", "params", "channelIds", "cooldownMinutes", "notifyOnResolve", "explain", "scope", "forMinutes"];
+const MAX_BULK_RULES = 100;
+const RULE_FIELDS = ["name", "type", "enabled", "params", "channelIds", "useDefaultChannels", "cooldownMinutes", "notifyOnResolve", "explain", "scope", "forMinutes"];
 
 /** A number from min to max, rounded to one decimal. */
 function readPercent(value: unknown, field: string, min: number, max: number): number {
@@ -228,7 +230,8 @@ export function toStoredRule(row: RuleRow): StoredRule | null {
     type: row.type,
     enabled: row.enabled,
     params,
-    channelIds: parseChannelIds(row.channelIds),
+    channelIds: row.useDefaultChannels ? [] : parseChannelIds(row.channelIds),
+    useDefaultChannels: row.useDefaultChannels,
     cooldownMinutes: row.cooldownMinutes,
     notifyOnResolve: row.notifyOnResolve,
     explain: row.explain,
@@ -251,7 +254,8 @@ function toView(row: RuleRow, states: RuleStatesView, lastFiredAt: string | null
     type,
     enabled: row.enabled,
     params,
-    channelIds: parseChannelIds(row.channelIds),
+    channelIds: row.useDefaultChannels ? [] : parseChannelIds(row.channelIds),
+    useDefaultChannels: row.useDefaultChannels,
     cooldownMinutes: row.cooldownMinutes,
     notifyOnResolve: row.notifyOnResolve,
     explain: row.explain,
@@ -267,7 +271,11 @@ function toView(row: RuleRow, states: RuleStatesView, lastFiredAt: string | null
   };
 }
 
-async function firingByRule(): Promise<Map<number, RuleStatesView>> {
+async function firingByRule(ruleId?: number): Promise<Map<number, RuleStatesView>> {
+  const condition =
+    ruleId !== undefined
+      ? and(eq(alertRuleStates.ruleId, ruleId), inArray(alertRuleStates.status, ["firing", "pending"]))
+      : inArray(alertRuleStates.status, ["firing", "pending"]);
   const rows = await appDb
     .select({
       ruleId: alertRuleStates.ruleId,
@@ -278,7 +286,7 @@ async function firingByRule(): Promise<Map<number, RuleStatesView>> {
       pendingSince: alertRuleStates.pendingSince,
     })
     .from(alertRuleStates)
-    .where(inArray(alertRuleStates.status, ["firing", "pending"]))
+    .where(condition)
     .orderBy(alertRuleStates.id);
   const map = new Map<number, RuleStatesView>();
   for (const row of rows) {
@@ -314,18 +322,23 @@ export async function listAlertRules(): Promise<AlertRuleView[]> {
 export async function getAlertRule(id: number): Promise<AlertRuleView | null> {
   const row = await getRuleRow(id);
   if (!row || !isRuleType(row.type)) return null;
-  return toView(
-    row,
-    (await firingByRule()).get(id) ?? NO_STATES,
-    (await lastFiredAtByRule([id])).get(id) ?? null,
-    (await silenceViewsByTarget()).mutes.get(id) ?? null
-  );
+  const [firing, lastFired, silences] = await Promise.all([
+    firingByRule(id),
+    lastFiredAtByRule([id]),
+    silenceViewsByTarget(),
+  ]);
+  return toView(row, firing.get(id) ?? NO_STATES, lastFired.get(id) ?? null, silences.mutes.get(id) ?? null);
 }
 
 export async function createAlertRule(body: unknown, actorUserId: number): Promise<AlertRuleView> {
   const record = requireObject(body, "Request body");
   const type = readRuleType(record.type);
-  const channelIds = readChannelIds(record.channelIds);
+  const useDefaultChannels = readBoolean(record.useDefaultChannels, "useDefaultChannels", false);
+  const parsedChannelIds = readChannelIds(record.channelIds);
+  if (useDefaultChannels && parsedChannelIds.length > 0) {
+    throw new ApiValidationError("channelIds must be empty when useDefaultChannels is true");
+  }
+  const channelIds = useDefaultChannels ? [] : parsedChannelIds;
   await getChannelTypes(channelIds);
   const explain = readBoolean(record.explain, "explain", false);
 
@@ -346,6 +359,7 @@ export async function createAlertRule(body: unknown, actorUserId: number): Promi
       enabled,
       params: JSON.stringify(params),
       channelIds: JSON.stringify(channelIds),
+      useDefaultChannels,
       cooldownMinutes,
       notifyOnResolve,
       explain,
@@ -361,7 +375,7 @@ export async function createAlertRule(body: unknown, actorUserId: number): Promi
     entityType: "alert_rule",
     entityId: row.id,
     summary: `Created ${RULE_TYPE_LABELS[type]} alert rule "${name}"`,
-    data: { type, name, enabled, params, channelIds, cooldownMinutes, notifyOnResolve, explain, scope, forMinutes },
+    data: { type, name, enabled, params, channelIds, useDefaultChannels, cooldownMinutes, notifyOnResolve, explain, scope, forMinutes },
   });
   return toView(row, NO_STATES);
 }
@@ -374,7 +388,18 @@ export async function updateAlertRule(id: number, body: unknown, actorUserId: nu
   if (record.type !== undefined && record.type !== type) {
     throw new ApiValidationError("The type of an alert rule cannot be changed; create a new rule instead");
   }
-  const channelIds = record.channelIds !== undefined ? readChannelIds(record.channelIds) : parseChannelIds(row.channelIds);
+  const hasUseDefault = record.useDefaultChannels !== undefined;
+  const hasChannelIds = record.channelIds !== undefined;
+  const useDefaultChannels = hasUseDefault
+    ? readBoolean(record.useDefaultChannels, "useDefaultChannels", row.useDefaultChannels)
+    : hasChannelIds
+      ? false
+      : row.useDefaultChannels;
+  const parsedChannelIds = hasChannelIds ? readChannelIds(record.channelIds) : parseChannelIds(row.channelIds);
+  if (useDefaultChannels && hasChannelIds && parsedChannelIds.length > 0) {
+    throw new ApiValidationError("channelIds must be empty when useDefaultChannels is true");
+  }
+  const channelIds = useDefaultChannels ? [] : parsedChannelIds;
   await getChannelTypes(channelIds);
   const explain = readBoolean(record.explain, "explain", row.explain);
 
@@ -386,42 +411,142 @@ export async function updateAlertRule(id: number, body: unknown, actorUserId: nu
   const notifyOnResolve = readBoolean(record.notifyOnResolve, "notifyOnResolve", row.notifyOnResolve);
   const scope = await readScope(type, record.scope, SCOPED_RULE_TYPES.includes(type) ? parseStoredScope(row.scope) : ALL);
   const forMinutes = readForMinutes(type, record.forMinutes, FOR_DURATION_RULE_TYPES.includes(type) ? row.forMinutes ?? 0 : 0);
-  const [updated] = await appDb
-    .update(alertRules)
-    .set({
-      name,
-      enabled,
-      params: JSON.stringify(params),
-      channelIds: JSON.stringify(channelIds),
-      cooldownMinutes,
-      notifyOnResolve,
-      explain,
-      scope: JSON.stringify(scope),
-      forMinutes,
-      updatedAt: nowIso(),
-    })
-    .where(eq(alertRules.id, id))
-    .returning();
-  if (!enabled) {
-    // A disabled rule stops watching: forget what was firing (no resolve
-    // notice), and so the dismissals that last until those alerts resolve.
-    await appDb.delete(alertRuleStates).where(eq(alertRuleStates.ruleId, id));
-    await deleteRuleDismissalsUntilResolved(id);
-  }
+  const [updated] = await appDb.transaction(async (tx) => {
+    const rows = await tx
+      .update(alertRules)
+      .set({
+        name,
+        enabled,
+        params: JSON.stringify(params),
+        channelIds: JSON.stringify(channelIds),
+        useDefaultChannels,
+        cooldownMinutes,
+        notifyOnResolve,
+        explain,
+        scope: JSON.stringify(scope),
+        forMinutes,
+        updatedAt: nowIso(),
+      })
+      .where(eq(alertRules.id, id))
+      .returning();
+    if (!enabled) {
+      // A disabled rule stops watching: forget what was firing (no resolve
+      // notice), and so the dismissals that last until those alerts resolve.
+      await tx.delete(alertRuleStates).where(eq(alertRuleStates.ruleId, id));
+      await tx.delete(alertSilences).where(and(eq(alertSilences.ruleId, id), isNull(alertSilences.until)));
+    }
+    return rows;
+  });
   await logAuditEvent({
     userId: actorUserId,
     action: "alert_rule_updated",
     entityType: "alert_rule",
     entityId: id,
     summary: `Updated ${RULE_TYPE_LABELS[type]} alert rule "${name}"`,
-    data: { type, name, enabled, params, channelIds, cooldownMinutes, notifyOnResolve, explain, scope, forMinutes },
+    data: { type, name, enabled, params, channelIds, useDefaultChannels, cooldownMinutes, notifyOnResolve, explain, scope, forMinutes },
   });
+  const [firing, lastFired, silences] = await Promise.all([
+    enabled ? firingByRule(id) : Promise.resolve(new Map<number, RuleStatesView>()),
+    lastFiredAtByRule([id]),
+    silenceViewsByTarget(),
+  ]);
   return toView(
     updated,
-    enabled ? (await firingByRule()).get(id) ?? NO_STATES : NO_STATES,
-    (await lastFiredAtByRule([id])).get(id) ?? null,
-    (await silenceViewsByTarget()).mutes.get(id) ?? null
+    enabled ? firing.get(id) ?? NO_STATES : NO_STATES,
+    lastFired.get(id) ?? null,
+    silences.mutes.get(id) ?? null
   );
+}
+
+export type BulkAlertRuleOperation =
+  | { type: "enable" }
+  | { type: "disable" }
+  | { type: "set_channels"; useDefaultChannels: boolean; channelIds?: number[] };
+
+/** Updates several rules in one transaction (enable, disable or channel assignment). */
+export async function bulkUpdateAlertRules(
+  rawIds: unknown,
+  rawOperation: unknown,
+  actorUserId: number
+): Promise<{ updated: number }> {
+  if (!Array.isArray(rawIds) || rawIds.length === 0) {
+    throw new ApiValidationError("Choose at least one rule");
+  }
+  if (rawIds.length > MAX_BULK_RULES) {
+    throw new ApiValidationError(`Choose at most ${MAX_BULK_RULES} rules at a time`);
+  }
+  const ids = [...new Set(rawIds.map((id) => {
+    if (typeof id !== "number" || !Number.isInteger(id) || id <= 0) {
+      throw new ApiValidationError("Rule ids must be positive integers");
+    }
+    return id;
+  }))];
+
+  const record = requireObject(rawOperation, "Bulk operation");
+  const type = record.type;
+  let operation: BulkAlertRuleOperation;
+  if (type === "enable" || type === "disable") {
+    rejectUnknownKeys(record, ["type"], "bulk operation");
+    operation = { type };
+  } else if (type === "set_channels") {
+    rejectUnknownKeys(record, ["type", "useDefaultChannels", "channelIds"], "bulk operation");
+    const useDefaultChannels = readBoolean(record.useDefaultChannels, "useDefaultChannels", false);
+    const parsedChannelIds = readChannelIds(record.channelIds);
+    if (useDefaultChannels && parsedChannelIds.length > 0) {
+      throw new ApiValidationError("channelIds must be empty when useDefaultChannels is true");
+    }
+    const channelIds = useDefaultChannels ? [] : parsedChannelIds;
+    await getChannelTypes(channelIds);
+    operation = { type: "set_channels", useDefaultChannels, channelIds };
+  } else {
+    throw new ApiValidationError("Unknown bulk operation");
+  }
+
+  const existing = await appDb
+    .select({ id: alertRules.id, type: alertRules.type })
+    .from(alertRules)
+    .where(inArray(alertRules.id, ids));
+  const targetIds = existing.filter((row) => isRuleType(row.type)).map((row) => row.id);
+  if (targetIds.length === 0) throw notFound();
+
+  const now = nowIso();
+  await appDb.transaction(async (tx) => {
+    if (operation.type === "enable") {
+      await tx.update(alertRules).set({ enabled: true, updatedAt: now }).where(inArray(alertRules.id, targetIds));
+    } else if (operation.type === "disable") {
+      await tx.update(alertRules).set({ enabled: false, updatedAt: now }).where(inArray(alertRules.id, targetIds));
+      await tx.delete(alertRuleStates).where(inArray(alertRuleStates.ruleId, targetIds));
+      await tx.delete(alertSilences).where(and(inArray(alertSilences.ruleId, targetIds), isNull(alertSilences.until)));
+    } else {
+      await tx
+        .update(alertRules)
+        .set({
+          useDefaultChannels: operation.useDefaultChannels,
+          channelIds: JSON.stringify(operation.useDefaultChannels ? [] : (operation.channelIds ?? [])),
+          updatedAt: now,
+        })
+        .where(inArray(alertRules.id, targetIds));
+    }
+  });
+
+  const countText = `${targetIds.length} alert ${targetIds.length === 1 ? "rule" : "rules"}`;
+  const summary =
+    operation.type === "enable"
+      ? `Enabled ${countText}`
+      : operation.type === "disable"
+        ? `Disabled ${countText}`
+        : operation.useDefaultChannels
+          ? `Set ${countText} to use default channels`
+          : `Updated channels on ${countText}`;
+  await logAuditEvent({
+    userId: actorUserId,
+    action: "alert_rules_bulk_updated",
+    entityType: "alert_rule",
+    entityId: null,
+    summary,
+    data: { ruleIds: targetIds, operation },
+  });
+  return { updated: targetIds.length };
 }
 
 export async function deleteAlertRule(id: number, actorUserId: number): Promise<void> {
@@ -431,11 +556,13 @@ export async function deleteAlertRule(id: number, actorUserId: number): Promise<
   // A rule of a type that no longer exists can still be deleted.
   const type = row.type;
   const label = isRuleType(type) ? RULE_TYPE_LABELS[type] : type;
-  // Foreign-key cascades are not enforced: delete the state rows, mutes and
-  // dismissals explicitly. History (alert_events) is kept.
-  await appDb.delete(alertRuleStates).where(eq(alertRuleStates.ruleId, id));
-  await deleteRuleSilences(id);
-  await appDb.delete(alertRules).where(eq(alertRules.id, id));
+  // Foreign-key cascades are not enforced: delete the state rows, mutes,
+  // dismissals and rule atomically. History (alert_events) is kept.
+  await appDb.transaction(async (tx) => {
+    await tx.delete(alertRuleStates).where(eq(alertRuleStates.ruleId, id));
+    await tx.delete(alertSilences).where(eq(alertSilences.ruleId, id));
+    await tx.delete(alertRules).where(eq(alertRules.id, id));
+  });
   await logAuditEvent({
     userId: actorUserId,
     action: "alert_rule_deleted",

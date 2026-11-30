@@ -689,6 +689,8 @@ export const alertChannels = sqliteTable("alert_channels", {
   name: text("name").notNull(),
   type: text("type").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /** Default channels are automatically notified by rules with useDefaultChannels enabled. */
+  isDefault: integer("isDefault", { mode: "boolean" }).notNull().default(false),
   config: text("config").notNull().default("{}"),
   secrets: text("secrets"),
   lastDeliveryAt: text("lastDeliveryAt"),
@@ -709,8 +711,10 @@ export const alertRules = sqliteTable("alert_rules", {
   type: text("type").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   params: text("params").notNull().default("{}"),
-  /** JSON array of alert_channels ids. */
+  /** JSON array of alert_channels ids (used when useDefaultChannels is false). */
   channelIds: text("channelIds").notNull().default("[]"),
+  /** When true, notifies every enabled default channel instead of channelIds. */
+  useDefaultChannels: integer("useDefaultChannels", { mode: "boolean" }).notNull().default(false),
   cooldownMinutes: integer("cooldownMinutes").notNull().default(60),
   notifyOnResolve: integer("notifyOnResolve", { mode: "boolean" }).notNull().default(true),
   /** Ask the configured AI provider for a plain-language explanation (ai_analyst). */
@@ -776,7 +780,8 @@ export const alertEvents = sqliteTable(
   },
   (table) => ({
     createdAtIdx: index("alert_events_created_at_idx").on(table.createdAt),
-    ruleIdx: index("alert_events_rule_idx").on(table.ruleId)
+    ruleIdx: index("alert_events_rule_idx").on(table.ruleId),
+    ruleSubjectIdIdx: index("alert_events_rule_subject_id_idx").on(table.ruleId, table.subjectKey, table.id)
   })
 );
 
