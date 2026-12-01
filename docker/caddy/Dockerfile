@@ -11,6 +11,7 @@ ARG TARGETARCH
 
 WORKDIR /build
 COPY docker/caddy/go.mod docker/caddy/go.sum docker/caddy/build.sh docker/caddy/update-compatibility-pins.sh ./
+COPY docker/caddy/internal/verifybuild ./internal/verifybuild
 
 # Every module version comes from go.mod. Dependabot updates that file weekly;
 # the compatibility updater derives cel-go from the pinned Caddy release, and
