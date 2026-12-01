@@ -54,10 +54,21 @@ if [ -n "$cel_go_version" ]; then
   set -- "$@" --replace "github.com/google/cel-go=github.com/google/cel-go@$cel_go_version"
 fi
 
-# xcaddy resolves plugins in a new module, so transitive security pins in this
-# go.mod must also be passed to its generated build, not only downloaded here
-# (verified: without this, the built binary still embeds the old version).
-compress_version="$(module_version github.com/klauspost/compress)"
-set -- "$@" --replace "github.com/klauspost/compress=github.com/klauspost/compress@$compress_version"
+# xcaddy resolves plugins in a fresh module. Forward the selected security
+# dependency versions, including the whole OTel family so its APIs, SDKs and
+# exporters stay coherent. Updating only this manifest does not pin that build.
+security_modules="$(go list -m -f '{{.Path}}' all)"
+for module in $security_modules; do
+  case "$module" in
+    go.opentelemetry.io/*|github.com/klauspost/compress)
+      version="$(module_version "$module")"
+      set -- "$@" --replace "$module=$module@$version"
+      ;;
+  esac
+done
 
 GOOS="$TARGETOS" GOARCH="$TARGETARCH" xcaddy build "$@" --output /usr/bin/caddy
+
+# Inspect the actual output (also works for cross-compiled binaries), not just
+# the manifest or downloaded modules. Never publish a silently stale pin.
+go run ./internal/verifybuild /usr/bin/caddy
