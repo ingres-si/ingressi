@@ -24,6 +24,7 @@ import {
   sortRoutesByHostPriority,
   sortTlsPoliciesBySniPriority,
 } from "./host-pattern-priority";
+import { isDomainCoveredByCert } from "./cert-domain-match";
 import http from "node:http";
 import https from "node:https";
 import { appDb } from "./db";
@@ -896,9 +897,52 @@ async function resolveUpstreamDials(
   };
 }
 
-function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number, CertificateRow>) {
+function parseCertificateDomains(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((domain): domain is string => typeof domain === "string" && domain.trim().length > 0)
+        .map((domain) => domain.trim().toLowerCase());
+    }
+  } catch {
+    // Fallback for plain single or comma-separated domain strings.
+  }
+  return trimmed
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number, CertificateRow>) {
   const usage = new Map<number, CertificateUsage>();
   const autoManagedDomains = new Set<string>();
+
+  const managedAutoRenewCerts = Array.from(certificates.values())
+    .filter((cert) => cert.type === "managed" && Boolean(cert.autoRenew))
+    .map((cert) => ({ cert, domains: parseCertificateDomains(cert.domainNames) }))
+    .filter((item) => item.domains.length > 0);
+
+  const recordUsage = (cert: CertificateRow, hostDomains: string[]) => {
+    if (!usage.has(cert.id)) {
+      usage.set(cert.id, {
+        certificate: cert,
+        domains: new Set()
+      });
+    }
+
+    const entry = usage.get(cert.id)!;
+    for (const domain of hostDomains) {
+      entry.domains.add(domain);
+    }
+    if (cert.type === "managed") {
+      for (const domain of parseCertificateDomains(cert.domainNames)) {
+        entry.domains.add(domain);
+      }
+    }
+  };
 
   for (const row of rows) {
     if (!row.enabled) {
@@ -911,8 +955,20 @@ function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number,
       continue;
     }
 
-    // Handle auto-managed certificates (certificateId is null)
+    // Handle auto-managed certificates (certificateId is null).
+    // If an auto-renew managed certificate covers every domain on this host
+    // (e.g. a wildcard managed cert for *.example.com covering sub.example.com),
+    // attribute the host to that managed certificate so Caddy automates its
+    // configured names (including wildcards) with its DNS provider.
     if (!row.certificateId) {
+      const covering = managedAutoRenewCerts.find(({ domains: certDomains }) =>
+        filteredDomains.every((domain) => isDomainCoveredByCert(domain, certDomains))
+      );
+      if (covering) {
+        recordUsage(covering.cert, filteredDomains);
+        continue;
+      }
+
       for (const domain of filteredDomains) {
         autoManagedDomains.add(domain);
       }
@@ -924,17 +980,7 @@ function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number,
       continue;
     }
 
-    if (!usage.has(cert.id)) {
-      usage.set(cert.id, {
-        certificate: cert,
-        domains: new Set()
-      });
-    }
-
-    const entry = usage.get(cert.id)!;
-    for (const domain of filteredDomains) {
-      entry.domains.add(domain);
-    }
+    recordUsage(cert, filteredDomains);
   }
 
   return { usage, autoManagedDomains };
@@ -2799,7 +2845,8 @@ export async function buildTlsAutomation(
 
   if (managedEntries.length === 0 && !hasAutoManagedDomains) {
     return {
-      managedCertificateIds: new Set<number>()
+      managedCertificateIds: new Set<number>(),
+      automateDomains: [] as string[]
     };
   }
 
@@ -2822,6 +2869,7 @@ export async function buildTlsAutomation(
   }
 
   const managedCertificateIds = new Set<number>();
+  const automateDomains = new Set<string>();
   const policies: Record<string, unknown>[] = [];
 
   // Custom ACME directory URL + trusted root for internal CAs (OpenBao, Step-CA, etc.)
@@ -2870,12 +2918,16 @@ export async function buildTlsAutomation(
 
   // Add policies for explicitly managed certificates
   for (const entry of managedEntries) {
-    const subjects = Array.from(entry.domains);
+    const certDomains = parseCertificateDomains(entry.certificate.domainNames);
+    const subjects = Array.from(new Set([...entry.domains, ...certDomains]));
     if (subjects.length === 0) {
       continue;
     }
 
     managedCertificateIds.add(entry.certificate.id);
+    for (const domain of certDomains) {
+      automateDomains.add(domain);
+    }
 
     // Per-certificate provider override, falling back to global default
     let effectiveProvider = globalDnsProvider;
@@ -2917,7 +2969,8 @@ export async function buildTlsAutomation(
 
   if (policies.length === 0) {
     return {
-      managedCertificateIds
+      managedCertificateIds,
+      automateDomains: Array.from(automateDomains).sort()
     };
   }
 
@@ -2927,7 +2980,8 @@ export async function buildTlsAutomation(
         policies: sortAutomationPoliciesBySubjectPriority(policies)
       }
     },
-    managedCertificateIds
+    managedCertificateIds,
+    automateDomains: Array.from(automateDomains).sort()
   };
 }
 
@@ -3457,7 +3511,7 @@ async function buildCaddyDocumentFromDatabase() {
     ? (trustedProxiesSettings.ranges ?? []).map((r) => r.trim()).filter(Boolean)
     : [];
   const effectiveGlobalGeoBlock = withDefaultGeoBlockTrustedProxies(globalGeoBlock, geoBlockTrustedProxies);
-  const { tlsApp, managedCertificateIds } = await buildTlsAutomation(certificateUsage, autoManagedDomains, {
+  const { tlsApp, managedCertificateIds, automateDomains } = await buildTlsAutomation(certificateUsage, autoManagedDomains, {
     acmeEmail: generalSettings?.acmeEmail,
     dnsSettings,
     acmeSettings
@@ -3682,6 +3736,15 @@ async function buildCaddyDocumentFromDatabase() {
   // for local storage, Caddy's default (its own /data).
   const storage = await resolveCaddyStorage();
 
+  const tlsCertificates: Record<string, unknown> = {};
+  if (automateDomains.length > 0) {
+    tlsCertificates.automate = automateDomains;
+  }
+  if (importedCertPems.length > 0) {
+    tlsCertificates.load_pem = importedCertPems;
+  }
+  const hasTlsCertificates = Object.keys(tlsCertificates).length > 0;
+
   return {
     // Over a unix socket when configured (no TCP admin port for proxied
     // traffic in the Caddy container to dial); origins are ignored there.
@@ -3695,10 +3758,10 @@ async function buildCaddyDocumentFromDatabase() {
     ...loggingApp,
     apps: {
       ...httpApp,
-      ...(tlsApp || importedCertPems.length > 0 ? {
+      ...(tlsApp || hasTlsCertificates ? {
         tls: {
           ...(tlsApp ?? {}),
-          ...(importedCertPems.length > 0 ? { certificates: { load_pem: importedCertPems } } : {})
+          ...(hasTlsCertificates ? { certificates: tlsCertificates } : {})
         }
       } : {}),
       ...l4App
