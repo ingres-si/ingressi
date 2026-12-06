@@ -184,7 +184,7 @@ function readStatus(): { state: string; message?: string; error?: string; applie
   }
 }
 
-function startSidecar(): ChildProcess {
+function startSidecar(extraEnv: Record<string, string> = {}): ChildProcess {
   return spawn('/bin/sh', [SCRIPT_PATH], {
     env: {
       ...process.env,
@@ -197,6 +197,7 @@ function startSidecar(): ChildProcess {
       // The fake docker never reports a running caddy unless a test says so: don't wait for it.
       CADDY_STARTUP_WAIT: '0',
       PATH: `${fakeBinDir}:${process.env.PATH}`,
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -398,6 +399,127 @@ describe('L4 port manager entrypoint behavior (executes the real script)', () =>
     await waitUntil(() => readStatus()?.state === 'applied', 10_000);
     // The status file is written just before the log line: wait for the line.
     await waitUntil(() => output.includes('not recreating it'), 10_000);
+    expect(composeUpInvocations()).toBe(0);
+  });
+
+  function writeFakeDockerStateful(
+    bindingsFile: string,
+    runningFile: string,
+    restoredBindings: string | null,
+  ): void {
+    const restoreCmd =
+      restoredBindings !== null
+        ? `printf '%s' "${restoredBindings}" > "${bindingsFile}"`
+        : ':';
+    writeFileSync(
+      join(fakeBinDir, 'docker'),
+      `#!/bin/sh
+echo "$@" >> "${fakeDockerLogPath}"
+if echo "$@" | grep -q -- "--force-recreate caddy"; then
+  sleep 0.2
+  ${restoreCmd}
+  exit 0
+fi
+if echo "$@" | grep -q "compose.project"; then
+  echo "fake-project"
+  exit 0
+fi
+if echo "$@" | grep -q "State.Running"; then
+  cat "${runningFile}"
+  echo ""
+  exit 0
+fi
+if echo "$@" | grep -q "PortBindings"; then
+  printf '%s ' "$(cat "${bindingsFile}")"
+  echo ""
+  exit 0
+fi
+if echo "$@" | grep -q "inspect"; then
+  echo "healthy"
+  exit 0
+fi
+exit 0
+`,
+      { mode: 0o755 },
+    );
+  }
+
+  it('reconciles missing L4 port bindings at runtime when caddy is recreated independently (issue #421)', { timeout: 20_000 }, async () => {
+    writeFileSync(
+      join(dataDir, 'docker-compose.l4-ports.yml'),
+      'services:\n  caddy:\n    ports:\n      - "1234:1234"\n      - "5678:5678/udp"\n',
+    );
+    const bindingsFile = join(workDir, 'bindings.txt');
+    const runningFile = join(workDir, 'running.txt');
+    const allBindings = '80/tcp 1234/tcp 443/tcp 5678/udp';
+    writeFileSync(bindingsFile, allBindings);
+    writeFileSync(runningFile, 'true');
+    writeFakeDockerStateful(bindingsFile, runningFile, allBindings);
+
+    child = startSidecar({ RECONCILE_INTERVAL: '1', RECONCILE_BACKOFF: '5' });
+    captureOutput();
+    await waitUntil(() => output.includes('not recreating it'), 10_000);
+    expect(composeUpInvocations()).toBe(0);
+
+    // Simulate independent recreation of caddy from the base Compose file (L4 bindings lost).
+    writeFileSync(bindingsFile, '80/tcp 443/tcp');
+
+    await waitUntil(() => composeUpInvocations() === 1, 10_000);
+    await waitUntil(() => readStatus()?.state === 'applied' && output.includes('Drift detected'), 10_000);
+
+    // Bindings are now restored; no further recreations should occur.
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(composeUpInvocations()).toBe(1);
+  });
+
+  it('reports drift as "failed" and backs off when bindings remain missing after recreation', { timeout: 20_000 }, async () => {
+    writeFileSync(
+      join(dataDir, 'docker-compose.l4-ports.yml'),
+      'services:\n  caddy:\n    ports:\n      - "1234:1234"\n',
+    );
+    const bindingsFile = join(workDir, 'bindings.txt');
+    const runningFile = join(workDir, 'running.txt');
+    writeFileSync(bindingsFile, '80/tcp 1234/tcp');
+    writeFileSync(runningFile, 'true');
+    // Recreate exits 0 without restoring bindings (simulating an ineffective compose override).
+    writeFakeDockerStateful(bindingsFile, runningFile, null);
+
+    child = startSidecar({ RECONCILE_INTERVAL: '1', RECONCILE_BACKOFF: '10' });
+    captureOutput();
+    await waitUntil(() => output.includes('not recreating it'), 10_000);
+
+    // Drop the L4 binding at runtime.
+    writeFileSync(bindingsFile, '80/tcp 443/tcp');
+
+    await waitUntil(() => composeUpInvocations() === 1, 10_000);
+    await waitUntil(() => readStatus()?.state === 'failed', 10_000);
+    expect(readStatus()?.message).toContain('missing L4 port bindings');
+
+    // Backoff (10s) must prevent tight recreation loops.
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(composeUpInvocations()).toBe(1);
+  });
+
+  it('does not race to recreate a stopped caddy during runtime drift checks', { timeout: 20_000 }, async () => {
+    writeFileSync(
+      join(dataDir, 'docker-compose.l4-ports.yml'),
+      'services:\n  caddy:\n    ports:\n      - "1234:1234"\n',
+    );
+    const bindingsFile = join(workDir, 'bindings.txt');
+    const runningFile = join(workDir, 'running.txt');
+    writeFileSync(bindingsFile, '80/tcp 1234/tcp');
+    writeFileSync(runningFile, 'true');
+    writeFakeDockerStateful(bindingsFile, runningFile, '80/tcp 1234/tcp');
+
+    child = startSidecar({ RECONCILE_INTERVAL: '1', RECONCILE_BACKOFF: '5' });
+    captureOutput();
+    await waitUntil(() => output.includes('not recreating it'), 10_000);
+
+    // Simulate caddy being stopped mid-update by an external tool.
+    writeFileSync(runningFile, 'false');
+    writeFileSync(bindingsFile, '80/tcp 443/tcp');
+
+    await new Promise((r) => setTimeout(r, 2500));
     expect(composeUpInvocations()).toBe(0);
   });
 });

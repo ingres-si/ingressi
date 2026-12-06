@@ -23,6 +23,11 @@
 #                           bind-mount paths resolve on the host. The official
 #                           named-volume setup must leave this unset.
 #   POLL_INTERVAL         - Seconds between trigger file checks (default: 2)
+#   RECONCILE_INTERVAL    - Seconds between runtime checks for missing L4 port bindings on a
+#                           running caddy container (default: 30; set to 0 to disable)
+#   RECONCILE_BACKOFF     - Initial cooldown in seconds before retrying a failed or ineffective
+#                           drift reconciliation (default: 60)
+#   RECONCILE_MAX_BACKOFF - Maximum cooldown in seconds between drift retries (default: 300)
 #   COMPOSE_SKIP_OVERRIDE - If non-empty, skip docker-compose.override.yml (useful in test environments)
 #   COMPOSE_EXTRA_FILE    - If set, include this additional compose file (e.g. a test-specific override)
 #   APPLY_LOCK_MAX_AGE    - Seconds after which an apply lock is considered stale (default: 10)
@@ -34,6 +39,9 @@ set -e
 DATA_DIR="${DATA_DIR:-/data}"
 COMPOSE_DIR="${COMPOSE_DIR:-/compose}"
 POLL_INTERVAL="${POLL_INTERVAL:-2}"
+RECONCILE_INTERVAL="${RECONCILE_INTERVAL:-30}"
+RECONCILE_BACKOFF="${RECONCILE_BACKOFF:-60}"
+RECONCILE_MAX_BACKOFF="${RECONCILE_MAX_BACKOFF:-300}"
 CADDY_CONTAINER_NAME="${CADDY_CONTAINER_NAME:-ingressi-caddy}"
 # Container name of caddy in compose files from before the rename to Ingressi.
 LEGACY_CADDY_CONTAINER_NAME="caddy-proxy-manager-caddy"
@@ -108,6 +116,13 @@ CADDY_STARTUP_WAIT="${CADDY_STARTUP_WAIT:-60}"
 
 caddy_running() {
   [ "$(docker inspect --format '{{.State.Running}}' "$(caddy_container)" 2>/dev/null)" = "true" ]
+}
+
+# True when the override file exists and declares at least one port mapping.
+override_has_ports() {
+  [ -f "$OVERRIDE_FILE" ] || return 1
+  ENTRIES=$(grep -cE '^[[:space:]]*-[[:space:]]' "$OVERRIDE_FILE" 2>/dev/null || true)
+  [ "${ENTRIES:-0}" -gt 0 ]
 }
 
 # True when caddy runs and publishes every port of the override file. Port
@@ -297,13 +312,63 @@ else
   log "Started. No L4 port override file yet."
 fi
 
-log "Watching $TRIGGER_FILE for changes (poll every ${POLL_INTERVAL}s)"
+log "Watching $TRIGGER_FILE for changes (poll every ${POLL_INTERVAL}s, drift check every ${RECONCILE_INTERVAL}s)"
+
+LAST_RECONCILE=$(date +%s)
+NEXT_RECONCILE_AT=0
+DRIFT_FAILURES=0
 
 while true; do
   sleep "$POLL_INTERVAL"
 
   CURRENT_TRIGGER=$(cat "$TRIGGER_FILE" 2>/dev/null || echo "")
   if [ "$CURRENT_TRIGGER" = "$LAST_TRIGGER" ]; then
+    # Periodic drift reconciliation: if caddy was recreated independently from
+    # the base compose file while this sidecar stayed running, re-apply the L4
+    # override so published host ports are restored automatically.
+    if [ "$RECONCILE_INTERVAL" -gt 0 ] 2>/dev/null && override_has_ports; then
+      NOW=$(date +%s)
+      if [ $((NOW - LAST_RECONCILE)) -ge "$RECONCILE_INTERVAL" ] && [ "$NOW" -ge "$NEXT_RECONCILE_AT" ]; then
+        LAST_RECONCILE="$NOW"
+        if caddy_running; then
+          if ports_bound; then
+            if [ "$DRIFT_FAILURES" -gt 0 ]; then
+              DRIFT_FAILURES=0
+              NEXT_RECONCILE_AT=0
+              write_status "applied" "Caddy publishes every configured L4 port."
+              log "Drift cleared: caddy publishes every configured L4 port."
+            fi
+          else
+            log "Drift detected: running caddy container is missing L4 port bindings. Re-applying..."
+            do_apply
+            LAST_RECONCILE=$(date +%s)
+            if ports_bound; then
+              DRIFT_FAILURES=0
+              NEXT_RECONCILE_AT=0
+            else
+              DRIFT_FAILURES=$((DRIFT_FAILURES + 1))
+              BACKOFF="$RECONCILE_BACKOFF"
+              STEP=1
+              while [ "$STEP" -lt "$DRIFT_FAILURES" ] && [ "$BACKOFF" -lt "$RECONCILE_MAX_BACKOFF" ]; do
+                BACKOFF=$((BACKOFF * 2))
+                STEP=$((STEP + 1))
+              done
+              if [ "$BACKOFF" -gt "$RECONCILE_MAX_BACKOFF" ]; then
+                BACKOFF="$RECONCILE_MAX_BACKOFF"
+              fi
+              NEXT_RECONCILE_AT=$((LAST_RECONCILE + BACKOFF))
+              if [ "$COMPOSE_EXIT" -eq 0 ]; then
+                DRIFT_MSG="Caddy container is missing L4 port bindings even after recreation (retrying in ${BACKOFF}s)."
+                write_status "failed" "$DRIFT_MSG" "$DRIFT_MSG"
+                log "WARNING: $DRIFT_MSG"
+              else
+                log "Drift reconciliation failed (attempt $DRIFT_FAILURES); next retry in ${BACKOFF}s."
+              fi
+            fi
+          fi
+        fi
+      fi
+    fi
     continue
   fi
 
@@ -316,4 +381,7 @@ while true; do
   LAST_TRIGGER="$CURRENT_TRIGGER"
   log "Trigger changed. Applying port changes..."
   do_apply
+  DRIFT_FAILURES=0
+  NEXT_RECONCILE_AT=0
+  LAST_RECONCILE=$(date +%s)
 done
