@@ -1,6 +1,6 @@
 # Web application firewall
 
-The WAF inspects requests before they reach a proxy host's upstream. It is [Coraza](https://coraza.io/) with the OWASP Core Rule Set 4.25, both built into the Caddy image. It is off until an administrator turns it on, for one host or for all hosts.
+The WAF inspects requests before they reach a proxy host's upstream. It is [Coraza](https://coraza.io/) with the OWASP Core Rule Set 4.30, both built into the Caddy image. It is off until an administrator turns it on, for one host or for all hosts.
 
 The settings are on the **WAF settings** page (`/waf`); the matched requests are on [Security events](security-events.md) (`/security`), next to the requests the other rules stopped. Reading either needs the `waf:read` permission, changing anything `waf:write`. The old WAF events address (`/waf/events`) opens Security events filtered to the WAF.
 
@@ -111,7 +111,7 @@ SecRule REQUEST_URI "@beginsWith /admin/" "id:9001,phase:1,deny,status:403,log,m
 Lines that could read files, run programs or switch the WAF off are not sent to Caddy, nor are some that would make Caddy refuse the whole config:
 
 - `Include`, rule-engine and rule-mutation directives (`SecRuleEngine`, `SecRuleRemoveById`, `SecRuleUpdateActionById`, …)
-- the operators `@pmFromFile`/`@pmf`, `@ipMatchFromFile`/`@ipMatchF`, `@inspectFile` and `@validateSchema`. The data-file operators are allowed with a single `@owasp_crs/<name>.data` argument when the CRS is loaded for that host or the global handler. The operator must use Coraza's exact, case-sensitive spelling (`@pmFromFile`, `@pmf`, `@ipMatchFromFile`, `@ipMatchF`; `@pmfromfile` or `@PMF` is dropped), and `<name>.data` must be one of the 21 data files shipped with coraza-coreruleset v4.25.0 (e.g. `unix-shell.data`, `scanners-user-agents.data`)
+- the operators `@pmFromFile`/`@pmf`, `@ipMatchFromFile`/`@ipMatchF`, `@inspectFile` and `@validateSchema`. The data-file operators are allowed with a single `@owasp_crs/<name>.data` argument when the CRS is loaded for that host or the global handler. The operator must use Coraza's exact, case-sensitive spelling (`@pmFromFile`, `@pmf`, `@ipMatchFromFile`, `@ipMatchF`; `@pmfromfile` or `@PMF` is dropped), and `<name>.data` must be one of the 20 data files shipped with coraza-coreruleset v4.30.0 (e.g. `unix-shell.data`, `scanners-user-agents.data`)
 - the `setenv` action and `ctl:ruleEngine`, in any spacing or quoting
 - `SecRule`/`SecAction`/`SecDefaultAction` lines whose structure Coraza cannot parse (e.g. a `SecRule` without a quoted operator), and any directive continued over several lines with a trailing `\` (write each directive on one line)
 - a rule whose `id:` an earlier rule already uses, including a merge-mode host rule that reuses a global rule id (the global directives come first), since Coraza refuses duplicate ids. Ids that clash with OWASP CRS rules are not checked, so avoid 900000–999999 and the 2000xx ids of `coraza.conf-recommended` when the CRS is loaded

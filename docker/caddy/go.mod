@@ -1,6 +1,6 @@
 module github.com/ingres-si/ingressi/docker/caddy
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/caddy-dns/acmedns v0.7.0
@@ -20,7 +20,7 @@ require (
 	github.com/caddy-dns/namecheap v1.0.0
 	github.com/caddy-dns/netcup v1.0.0
 	github.com/caddy-dns/njalla v1.0.0
-	github.com/caddy-dns/ovh v1.1.0
+	github.com/caddy-dns/ovh v1.1.1
 	github.com/caddy-dns/porkbun v0.3.1
 	github.com/caddy-dns/powerdns v1.0.2
 	github.com/caddy-dns/rfc2136 v1.0.0
@@ -28,7 +28,7 @@ require (
 	github.com/caddy-dns/spaceship v1.0.0
 	github.com/caddy-dns/vultr v0.0.0-20250723121531-55bf3e9768be
 	github.com/caddyserver/caddy/v2 v2.11.9
-	github.com/corazawaf/coraza-caddy/v2 v2.6.2
+	github.com/corazawaf/coraza-caddy/v2 v2.7.0
 	github.com/fuomag9/caddy-blocker-plugin v0.0.0-20261108162404-6723383546a3
 	github.com/mholt/caddy-l4 v0.1.3
 	github.com/mholt/caddy-ratelimit v0.1.1-0.20260612195517-5625512f24f6
@@ -80,7 +80,8 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/chzyer/readline v1.5.1 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
-	github.com/corazawaf/coraza-coreruleset/v4 v4.25.0 // indirect
+	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.8.1 // indirect
+	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.30.0 // indirect
 	github.com/corazawaf/coraza/v3 v3.8.1 // indirect
 	github.com/corazawaf/libinjection-go v0.3.6 // indirect
 	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
@@ -95,7 +96,7 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
-	github.com/go-jose/go-jose/v3 v3.0.5 // indirect
+	github.com/go-jose/go-jose/v3 v3.0.6-0.20261030183946-0e502b87c7aa // indirect
 	github.com/go-jose/go-jose/v4 v4.1.6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
@@ -144,7 +145,7 @@ require (
 	github.com/libdns/namecheap v1.0.0 // indirect
 	github.com/libdns/netcup v1.0.0 // indirect
 	github.com/libdns/njalla v1.0.0 // indirect
-	github.com/libdns/ovh v1.1.0 // indirect
+	github.com/libdns/ovh v1.1.1 // indirect
 	github.com/libdns/porkbun v1.1.0 // indirect
 	github.com/libdns/powerdns v0.1.4 // indirect
 	github.com/libdns/rfc2136 v1.0.1 // indirect
@@ -240,10 +241,10 @@ require (
 	go.uber.org/zap v1.28.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261115193255-739070949446 // indirect
 	golang.org/x/exp v0.0.0-20261120130654-b6de8d37927a // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

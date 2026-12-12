@@ -91,7 +91,7 @@ const CRS_DATA_OPERATORS = ['pmFromFile', 'pmf', 'ipMatchFromFile', 'ipMatchF'];
 // inline directive's relative argument is looked up as-is, so
 // `@owasp_crs/<name>` is served from the embedded rule set. A name the rule
 // set lacks fails to load, and Caddy then refuses the whole config, so only
-// the *.data files under rules/@owasp_crs in coraza-coreruleset v4.25.0 (the
+// the *.data files under rules/@owasp_crs in coraza-coreruleset v4.30.0 (the
 // version docker/caddy/go.mod pins) are accepted.
 const CRS_DATA_FILE_PREFIX = '@owasp_crs/';
 const CRS_DATA_FILES = new Set([
@@ -104,7 +104,6 @@ const CRS_DATA_FILES = new Set([
   'php-function-names-933150.data',
   'php-variables.data',
   'restricted-files.data',
-  'restricted-upload.data',
   'ruby-errors.data',
   'scanners-user-agents.data',
   'sql-errors.data',
@@ -427,7 +426,7 @@ function fileOperatorDropReason(line: string, options: CustomDirectiveFilterOpti
       : generic;
   }
   if (!CRS_DATA_FILES.has(argument)) {
-    return `${argument} is not a data file of the embedded OWASP CRS (coraza-coreruleset v4.25.0)`;
+    return `${argument} is not a data file of the embedded OWASP CRS (coraza-coreruleset v4.30.0)`;
   }
   if (options.crsLoaded === false) {
     return `${argument} is an embedded OWASP CRS data file, which only exists when the OWASP CRS is loaded`;

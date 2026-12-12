@@ -59,5 +59,10 @@ fi
 # (verified: without this, the built binary still embeds the old version).
 compress_version="$(module_version github.com/klauspost/compress)"
 set -- "$@" --replace "github.com/klauspost/compress=github.com/klauspost/compress@$compress_version"
+# go-jose v3 (smallstep's step-ca code under Caddy's PKI and acme_server) is
+# pinned to the v3 branch's RSA JWK DoS fix (GHSA-mgcc-cww5-fp2q) until a
+# release after v3.0.5 ships it.
+jose_v3_version="$(module_version github.com/go-jose/go-jose/v3)"
+set -- "$@" --replace "github.com/go-jose/go-jose/v3=github.com/go-jose/go-jose/v3@$jose_v3_version"
 
 GOOS="$TARGETOS" GOARCH="$TARGETARCH" xcaddy build "$@" --output /usr/bin/caddy

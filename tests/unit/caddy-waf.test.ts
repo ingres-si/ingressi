@@ -949,7 +949,7 @@ describe('filterCustomDirectives — embedded CRS data files', () => {
       const line = `SecRule ARGS "@pmFromFile @owasp_crs/${file}" "id:9322,deny"`;
       const { kept, dropped } = filterCustomDirectives(line, { crsLoaded: true });
       expect(kept).toEqual([]);
-      expect(dropped[0].reason).toBe(`@owasp_crs/${file} is not a data file of the embedded OWASP CRS (coraza-coreruleset v4.25.0)`);
+      expect(dropped[0].reason).toBe(`@owasp_crs/${file} is not a data file of the embedded OWASP CRS (coraza-coreruleset v4.30.0)`);
     }
     for (const file of ['unix-shell.data', 'windows-powershell-commands.data', 'php-function-names-933150.data']) {
       const line = `SecRule ARGS "@pmFromFile @owasp_crs/${file}" "id:9323,deny"`;

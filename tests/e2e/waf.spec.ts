@@ -125,7 +125,7 @@ test.describe('WAF settings', () => {
     await page.reload();
     await expect(page.getByLabel('Inbound anomaly threshold')).toHaveValue('7');
     await expect(page.getByRole('radiogroup', { name: 'Paranoia level' }).getByRole('radio', { name: /Elevated/ })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByText('Core Rule Set 4.25, paranoia level 2')).toBeVisible();
+    await expect(page.getByText('Core Rule Set 4.30, paranoia level 2')).toBeVisible();
 
     // Put the defaults back for the specs that follow.
     await page.getByRole('radiogroup', { name: 'Paranoia level' }).getByRole('radio', { name: /Baseline/ }).click();
