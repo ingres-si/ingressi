@@ -5,8 +5,6 @@ on:
     branches:
       - main
       - develop
-      # Release lines, e.g. lts/2.0
-      - 'lts/**'
     tags:
       - 'v*'
   workflow_dispatch:
@@ -53,11 +51,10 @@ jobs:
       - name: Decide which moving tags this release gets
         id: release
         run: |
-          # A patch release on an older release line (lts/2.0 after 2.3 shipped) must not
-          # move `latest`, or the major tag, back to an older version. Only the
-          # newest stable release gets `latest`, and only the newest stable
-          # release of its major version gets the major tag. The minor tag
-          # (2.0) always follows its own line.
+          # A tag for an older version must not move `latest`, or the major
+          # tag, back. Only the newest stable release gets `latest`, and only
+          # the newest stable release of its major version gets the major tag.
+          # The minor tag (2.0) is always set.
           latest=false
           latest_in_major=false
           if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF_NAME}" != *-* ]]; then
