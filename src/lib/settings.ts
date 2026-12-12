@@ -16,6 +16,7 @@ import {
   type ResponseHeadersSettings,
 } from "./caddy-response-headers";
 import type { RateLimitSettings } from "./rate-limit-rules";
+import type { AcmeKeyType } from "./acme-key-types";
 import { storedWafTuning, type WafTuningSettings } from "./waf-tuning";
 import { replaceWholeScopeExclusions, syncWafExclusionMirror } from "./models/waf-exclusion-mirror";
 
@@ -41,6 +42,8 @@ export type AcmeSettings = {
   caUrl?: string;
   /** PEM-encoded trusted root for the ACME CA's HTTPS endpoint, if not in the system trust store. */
   caRootPem?: string;
+  /** Key type for the certificates Caddy obtains. Unset = ECDSA P-384. */
+  keyType?: AcmeKeyType;
 };
 
 export type AuthentikSettings = {

@@ -142,15 +142,28 @@ describe('GET /api/v1/openapi.json', () => {
     ).toBe(true);
 
     const getSettingsSchemas = data.paths['/api/v1/settings/{group}'].get
-      .responses['200'].content['application/json'].schema.oneOf;
+      .responses['200'].content['application/json'].schema.anyOf;
     const putSettingsSchemas = data.paths['/api/v1/settings/{group}'].put
-      .requestBody.content['application/json'].schema.oneOf;
+      .requestBody.content['application/json'].schema.anyOf;
     expect(getSettingsSchemas).toContainEqual({ $ref: '#/components/schemas/DnsProviderStatus' });
     expect(getSettingsSchemas).not.toContainEqual({ $ref: '#/components/schemas/DnsProviderSettings' });
     expect(putSettingsSchemas).toContainEqual({ $ref: '#/components/schemas/DnsProviderSettings' });
     expect(getSettingsSchemas).toContainEqual({ $ref: '#/components/schemas/CloudflareStatus' });
     expect(getSettingsSchemas).not.toContainEqual({ $ref: '#/components/schemas/CloudflareSettings' });
     expect(putSettingsSchemas).toContainEqual({ $ref: '#/components/schemas/CloudflareSettings' });
+  });
+
+  it('describes the ACME settings group: key types, an empty caUrl and a non-exclusive group union', async () => {
+    const data = await (await GET(makeRequest())).json();
+    const settingsPath = data.paths['/api/v1/settings/{group}'];
+    // Several group schemas accept the same body ({} for one), so oneOf would reject valid bodies.
+    for (const schema of [settingsPath.get.responses['200'].content['application/json'].schema, settingsPath.put.requestBody.content['application/json'].schema]) {
+      expect(schema.oneOf).toBeUndefined();
+      expect(schema.anyOf).toContainEqual({ $ref: '#/components/schemas/AcmeSettings' });
+    }
+    const acme = data.components.schemas.AcmeSettings.properties;
+    expect(acme.keyType.enum).toEqual(['p384', 'rsa4096']);
+    expect(acme.caUrl.anyOf).toContainEqual({ type: 'string', maxLength: 0 });
   });
 
   it('documents the sign-in username administrators set when creating and updating users', async () => {

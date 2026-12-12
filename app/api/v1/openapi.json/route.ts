@@ -4,6 +4,7 @@ import { APP_VERSION } from "@/src/lib/app-version";
 import { BRAND_NAME } from "@/src/lib/brand";
 import { PERMISSIONS } from "@/src/lib/permissions";
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_HOST } from "@/src/lib/host-tags";
+import { ACME_KEY_TYPES } from "@/src/lib/acme-key-types";
 import { MONETIZATION_OPENAPI_PATHS, MONETIZATION_OPENAPI_SCHEMAS, MONETIZATION_OPENAPI_TAG } from "@/ee/monetization/openapi";
 import { WHITE_LABEL_OPENAPI_PATHS, WHITE_LABEL_OPENAPI_SCHEMAS, WHITE_LABEL_OPENAPI_TAG } from "@/ee/white-label/openapi";
 import { brandName } from "@/ee/white-label/store";
@@ -882,8 +883,9 @@ const spec = {
             content: {
               "application/json": {
                 schema: {
-                  oneOf: [
+                  anyOf: [
                     { $ref: "#/components/schemas/GeneralSettings" },
+                    { $ref: "#/components/schemas/AcmeSettings" },
                     { $ref: "#/components/schemas/CloudflareStatus" },
                     { $ref: "#/components/schemas/DnsProviderStatus" },
                     { $ref: "#/components/schemas/AuthentikSettings" },
@@ -945,8 +947,9 @@ const spec = {
           content: {
             "application/json": {
               schema: {
-                oneOf: [
+                anyOf: [
                   { $ref: "#/components/schemas/GeneralSettings" },
+                  { $ref: "#/components/schemas/AcmeSettings" },
                   { $ref: "#/components/schemas/CloudflareSettings" },
                   { $ref: "#/components/schemas/AuthentikSettings" },
                   { $ref: "#/components/schemas/MetricsSettings" },
@@ -3966,6 +3969,27 @@ const spec = {
           acmeEmail: { type: "string", format: "email", example: "admin@example.com" },
         },
         required: ["primaryDomain"],
+      },
+      AcmeSettings: {
+        type: "object",
+        description: "How Caddy obtains certificates over ACME. PUT replaces the whole group: fields left out are cleared.",
+        properties: {
+          caUrl: {
+            anyOf: [
+              { type: "string", format: "uri" },
+              { type: "string", maxLength: 0 },
+            ],
+            description: "Custom ACME directory (HTTPS). Empty or absent: Let's Encrypt.",
+            example: "https://ca.internal.example.com/acme/acme/directory",
+          },
+          caRootPem: { type: "string", description: "PEM root certificate for the directory's own TLS certificate, if it is not publicly trusted." },
+          keyType: {
+            type: "string",
+            enum: [...ACME_KEY_TYPES],
+            description: "Key type of the certificates Caddy obtains or renews from now on. Absent: p384 (ECDSA P-384). Certificates already issued keep their key until renewal.",
+            example: "p384",
+          },
+        },
       },
       CloudflareSettings: {
         type: "object",

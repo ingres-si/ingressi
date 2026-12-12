@@ -119,7 +119,7 @@ import { getInstanceMode, setInstanceMode, getSlaveMasterToken, setSlaveMasterTo
 import { applyCaddyConfig } from '@/src/lib/caddy';
 import { requireApiAdmin } from '@/src/lib/api-auth';
 import { DefaultResponseValidationError } from '@/src/lib/caddy-default-response';
-import { updateGeneralSettingsAction, updateRateLimitSettingsAction, updateTrustedProxiesSettingsAction } from '@/app/(dashboard)/settings/actions';
+import { updateAcmeSettingsAction, updateGeneralSettingsAction, updateRateLimitSettingsAction, updateTrustedProxiesSettingsAction } from '@/app/(dashboard)/settings/actions';
 import { saveRateLimitSettings } from '@/src/lib/settings';
 import { logAuditEvent } from '@/src/lib/audit';
 import { CaddyApplyError } from '@/src/lib/caddy-apply-error';
@@ -614,6 +614,70 @@ describe('PUT acme settings', () => {
     expect(data).toEqual({ ok: true });
     expect(mockSaveAcme).toHaveBeenCalledWith(body);
     expect(mockApplyCaddyConfig).toHaveBeenCalled();
+  });
+
+  it('saves the certificate key type', async () => {
+    mockSaveAcme.mockResolvedValue(undefined);
+
+    const body = { keyType: 'rsa4096' };
+    const response = await PUT(createMockRequest({ method: 'PUT', body }), { params: Promise.resolve({ group: 'acme' }) });
+
+    expect(response.status).toBe(200);
+    expect(mockSaveAcme).toHaveBeenCalledWith(body);
+    expect(mockApplyCaddyConfig).toHaveBeenCalled();
+  });
+
+  it.each(['p256', 'rsa2048', 'ed25519'])('refuses key type %s', async (keyType) => {
+    mockSaveAcme.mockClear();
+    mockApplyCaddyConfig.mockClear();
+    const response = await PUT(createMockRequest({ method: 'PUT', body: { keyType } }), { params: Promise.resolve({ group: 'acme' }) });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'acme.keyType must be one of: p384, rsa4096' });
+    expect(mockSaveAcme).not.toHaveBeenCalled();
+    expect(mockApplyCaddyConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe('dashboard ACME settings action', () => {
+  function form(fields: Record<string, string>): FormData {
+    const formData = new FormData();
+    formData.set('caUrl', '');
+    formData.set('caRootPem', '');
+    for (const [key, value] of Object.entries(fields)) formData.set(key, value);
+    return formData;
+  }
+
+  beforeEach(() => {
+    mockGetInstanceMode.mockResolvedValue('standalone' as any);
+    mockSaveAcme.mockResolvedValue(undefined);
+    mockApplyCaddyConfig.mockResolvedValue({ ok: true } as any);
+  });
+
+  it('stores the chosen key type and applies Caddy', async () => {
+    const result = await updateAcmeSettingsAction(null, form({ keyType: 'rsa4096' }));
+
+    expect(result).toMatchObject({ success: true });
+    expect(mockSaveAcme).toHaveBeenCalledWith({ caUrl: undefined, caRootPem: undefined, keyType: 'rsa4096' });
+    expect(mockApplyCaddyConfig).toHaveBeenCalled();
+  });
+
+  it('does not store the P-384 default', async () => {
+    for (const fields of [{ keyType: 'p384' }, {}] as Record<string, string>[]) {
+      mockSaveAcme.mockClear();
+      await updateAcmeSettingsAction(null, form(fields));
+      expect(mockSaveAcme).toHaveBeenCalledWith({ caUrl: undefined, caRootPem: undefined, keyType: undefined });
+    }
+  });
+
+  it.each(['p256', 'rsa2048', 'ed25519'])('refuses key type %s without saving', async (keyType) => {
+    mockSaveAcme.mockClear();
+    mockApplyCaddyConfig.mockClear();
+    const result = await updateAcmeSettingsAction(null, form({ keyType }));
+
+    expect(result).toEqual({ success: false, message: 'Unknown certificate key type.' });
+    expect(mockSaveAcme).not.toHaveBeenCalled();
+    expect(mockApplyCaddyConfig).not.toHaveBeenCalled();
   });
 });
 

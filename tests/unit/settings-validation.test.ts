@@ -221,6 +221,20 @@ describe("REST settings runtime validation", () => {
     }
   });
 
+  it("accepts the ACME key types Caddy and public CAs support", () => {
+    for (const keyType of ["p384", "rsa4096"]) {
+      expect(validateSettingsGroup("acme", { keyType })).toEqual({ keyType });
+    }
+    expect(validateSettingsGroup("acme", { caUrl: "https://ca.example.com/acme/directory", keyType: "p384" }))
+      .toEqual({ caUrl: "https://ca.example.com/acme/directory", keyType: "p384" });
+  });
+
+  it("rejects other ACME key types", () => {
+    for (const keyType of ["p256", "rsa2048", "ed25519", "rsa8192", "P384", "secp384r1", "", 384, null, true]) {
+      expect(() => validateSettingsGroup("acme", { keyType })).toThrow(/acme\.keyType must be one of: p384, rsa4096/);
+    }
+  });
+
   it("rejects non-line-break control characters in ACME root PEM values", () => {
     expect(() => validateSettingsGroup("acme", {
       caRootPem: "-----BEGIN CERTIFICATE-----\nsecret\u0000suffix\n-----END CERTIFICATE-----",
