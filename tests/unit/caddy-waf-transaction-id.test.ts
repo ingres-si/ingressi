@@ -47,6 +47,17 @@ describe('server-generated WAF transaction ID in access logs', () => {
     expect(all[log].early).not.toBe(true);
   });
 
+  // Upgrade headers are set by the client: no route may skip the WAF for them.
+  it.each([true, false])('inspects requests with WebSocket upgrade headers like any other (WebSockets=%s)', async (allowWebsocket) => {
+    await saveWafSettings({ enabled: true, mode: 'On', load_owasp_crs: true, custom_directives: '' });
+    await ctx.db.insert(schema.proxyHosts).values({ name: 'test', domains: '["example.test"]', upstreams: '["http://127.0.0.1:8080"]', allowWebsocket, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+    const document = await buildCaddyDocument();
+    const all = handlers(document);
+    expect(all.filter(h => h.handler === 'waf')).toHaveLength(1);
+    expect(all.some(h => h.handler === 'subroute' && JSON.stringify(h).includes('"handler":"waf"'))).toBe(false);
+    expect(JSON.stringify(document)).not.toContain('"Upgrade":["websocket"]');
+  });
+
   it('does not add a transaction logger when WAF is off', async () => {
     await saveWafSettings({ enabled: true, mode: 'Off', load_owasp_crs: false, custom_directives: '' });
     await ctx.db.insert(schema.proxyHosts).values({ name: 'test', domains: '["example.test"]', upstreams: '["http://127.0.0.1:8080"]', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });

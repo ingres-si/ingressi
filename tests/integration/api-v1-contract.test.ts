@@ -178,6 +178,8 @@ describe('v1 API contract: camelCase round-trip', () => {
     expect(data.customReverseProxyJson).toBe('{"flush_interval": -1}');
     expect(data.geoblockMode).toBe('override');
     expect(data.geoblock.block_countries).toEqual(['CN']);
+    // The WebSockets switch is gone: the field is accepted and ignored, and no longer returned.
+    expect(data).not.toHaveProperty('allowWebsocket');
   });
 
   it('POST /api/v1/proxy-hosts returns a safe 400 for mTLS without trust material', async () => {

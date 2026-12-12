@@ -201,7 +201,7 @@ describe('proxy hosts list', () => {
 const detail: HostDetail = {
   row: rows[1],
   config: [
-    { section: 'routing', title: 'Routing', summary: '1 upstream over HTTPS · no health checks · WebSockets on' },
+    { section: 'routing', title: 'Routing', summary: '1 upstream over HTTPS · no health checks' },
     { section: 'security', title: 'Security', summary: 'WAF off · no rate limit' },
     { section: 'access', title: 'Access', summary: 'Public: anyone who reaches the domain gets through' },
     { section: 'certificate', title: 'Certificate', summary: "Let's Encrypt · renewing now · expires 28 Oct 2026 · HTTP redirects to HTTPS" },

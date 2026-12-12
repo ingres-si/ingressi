@@ -93,7 +93,7 @@ describe('forward-auth subrequests drop WebSocket handshake headers', () => {
   for (const [label, auth] of cases) {
     it(label, async () => {
       await createProxyHost(
-        { name: `ws-${label}`, domains: ['ws.example.com'], upstreams: [UPSTREAM], allowWebsocket: true, ...auth },
+        { name: `ws-${label}`, domains: ['ws.example.com'], upstreams: [UPSTREAM], ...auth },
         1
       );
       const doc = await buildCaddyDocument();

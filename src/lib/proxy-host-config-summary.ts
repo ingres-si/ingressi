@@ -65,7 +65,6 @@ function routing(host: ProxyHost): string {
   if (lb && host.upstreams.length > 1) parts.push(`${POLICY_LABELS[lb.policy] ?? lb.policy} load balancing`);
   const checks = lb && (lb.activeHealthCheck?.enabled || lb.passiveHealthCheck?.enabled);
   parts.push(checks ? "health checks on" : "no health checks");
-  parts.push(host.allowWebsocket ? "WebSockets on" : "WebSockets off");
   if (host.locationRules.length > 0) parts.push(plural(host.locationRules.length, "path route"));
   return parts.join(" · ");
 }

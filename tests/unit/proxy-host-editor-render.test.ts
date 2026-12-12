@@ -40,7 +40,6 @@ const host: ProxyHost = {
   sslForced: true,
   hstsEnabled: true,
   hstsSubdomains: true,
-  allowWebsocket: true,
   preserveHostHeader: true,
   skipHttpsHostnameValidation: false,
   enabled: true,

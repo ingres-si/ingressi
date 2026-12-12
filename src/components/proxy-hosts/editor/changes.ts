@@ -267,7 +267,6 @@ export function changeGroups(mode: "create" | "edit"): ChangeGroup[] {
       restore: keys("upstreams"),
     },
     { id: "lb", section: "routing", label: "Load balancing", focus: "f-lb-enabled", kind: "list", value: (f) => (f.lb.enabled ? f.lb : false), lines: (f) => lbLines(f.lb), restore: keys("lb") },
-    { id: "allowWebsocket", section: "routing", label: "WebSockets", focus: "f-ws", kind: "value", value: (f) => f.allowWebsocket, lines: (f) => [onOff(f.allowWebsocket)], restore: keys("allowWebsocket") },
     {
       id: "preserveHostHeader",
       section: "routing",

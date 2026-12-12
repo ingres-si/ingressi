@@ -230,14 +230,6 @@ export function RoutingSection() {
       <EditorCard id="protocols" title="Protocols">
         <div className="-mt-2 divide-y divide-line">
           <ToggleRow
-            id="f-ws"
-            label="WebSockets"
-            was="allowWebsocket"
-            description="The WAF lets WebSocket upgrades through uninspected. WebSockets are proxied either way."
-            checked={form.allowWebsocket}
-            onChange={(allowWebsocket) => update((f) => ({ ...f, allowWebsocket }))}
-          />
-          <ToggleRow
             id="f-preserve-host"
             label="Preserve Host header"
             was="preserveHostHeader"

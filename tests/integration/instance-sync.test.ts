@@ -48,6 +48,7 @@ import * as schema from '../../src/lib/db/schema';
 import { decryptSecret, encryptSecret, isEncryptedSecret } from '../../src/lib/secret';
 import { createInstance, listInstances, updateInstance } from '../../src/lib/models/instances';
 import { setSetting } from '../../src/lib/settings';
+import { syncPayloadValidationError } from '../../src/lib/instance-sync-validation';
 import { ApiValidationError } from '../../src/lib/api-errors';
 import { getSyncPublicKey } from '../../src/lib/sync-crypto';
 
@@ -249,6 +250,24 @@ describe('buildSyncPayload', () => {
     const payload = await buildSyncPayload();
     expect(payload.data.proxyHosts[0].name).toBe('My Host');
     expect(JSON.parse(payload.data.proxyHosts[0].domains)).toEqual(['myhost.example.com']);
+  });
+
+  it('still sends allowWebsocket, which replicas on older releases require', async () => {
+    await ctx.db.insert(schema.proxyHosts).values(makeProxyHost());
+    const payload = await buildSyncPayload();
+    expect(typeof payload.data.proxyHosts[0].allowWebsocket).toBe('boolean');
+  });
+
+  it('accepts synced proxy hosts with or without allowWebsocket', async () => {
+    await ctx.db.insert(schema.proxyHosts).values(makeProxyHost());
+    const payload = await buildSyncPayload();
+    expect(syncPayloadValidationError(payload)).toBeNull();
+    const withoutField: Record<string, unknown> = { ...payload.data.proxyHosts[0] };
+    delete withoutField.allowWebsocket;
+    const later = { ...payload, data: { ...payload.data, proxyHosts: [withoutField] } };
+    expect(syncPayloadValidationError(later)).toBeNull();
+    const wrongType = { ...payload, data: { ...payload.data, proxyHosts: [{ ...withoutField, allowWebsocket: 'yes' }] } };
+    expect(syncPayloadValidationError(wrongType)).not.toBeNull();
   });
 
   it('sanitizes certificate createdBy to null', async () => {

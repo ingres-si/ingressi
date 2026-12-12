@@ -81,8 +81,7 @@ const isInvoke = (name: string) => (h: Handler) => h?.handler === 'invoke' && h.
 const isVerify = (h: Handler) => h?.handler === 'reverse_proxy' && h.rewrite?.uri === '/api/forward-auth/verify';
 const isCallback = (h: Handler) => h?.handler === 'reverse_proxy' && String(h.rewrite?.uri ?? '').startsWith('/api/forward-auth/callback');
 const isGenericAuth = (h: Handler) => h?.handler === 'reverse_proxy' && h.rewrite?.uri === '/api/authz/forward-auth';
-// The WAF sits in a subroute that lets WebSocket upgrades skip it.
-const isWaf = (h: Handler) => h?.handler === 'waf' || (h?.handler === 'subroute' && JSON.stringify(h).includes('"handler":"waf"'));
+const isWaf = (h: Handler) => h?.handler === 'waf';
 const isGate = (h: Handler) => h?.handler === 'reverse_proxy' && h.rewrite?.uri === '/api/monetization/gate';
 
 function zonesOf(doc: Doc, routeName: string): Record<string, Record<string, any>> {
@@ -247,7 +246,7 @@ describe('generated configuration', () => {
       expect(arr.findIndex(isWaf)).toBeGreaterThan(0);
       // Path blocks and redirects (subroutes) come after the limiter too.
       const subroutes = arr.flatMap((h, index) => (h.handler === 'subroute' ? [index] : []));
-      expect(subroutes.length).toBeGreaterThanOrEqual(3);
+      expect(subroutes.length).toBeGreaterThanOrEqual(2);
       expect(Math.min(...subroutes)).toBeGreaterThan(0);
     }
     expect(Object.keys(zonesOf(doc, `ingressi_rl_h${created.id}`))).toHaveLength(1);

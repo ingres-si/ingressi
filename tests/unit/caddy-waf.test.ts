@@ -359,81 +359,33 @@ describe('resolveEffectiveWaf — override mode', () => {
 });
 
 // ---------------------------------------------------------------------------
-// buildWafHandlerEntry — WebSocket bypass (issue #195)
+// buildWafHandlerEntry — the WAF runs for every request
 //
-// Regression: enabling WAF on a proxy host mangled WebSocket connections into a
-// corrupt "HTTP/0.9" response. The coraza middleware wraps the response writer
-// to inspect the upstream response, and that wrapper breaks the 101 Switching
-// Protocols connection hijack. The previous `ctl:ruleEngine=off` SecLang bypass
-// did NOT help because it only disables rule evaluation, leaving the response
-// wrapper in place. The fix routes WebSocket upgrades AROUND the WAF handler at
-// the Caddy routing level via a subroute that excludes the upgrade request.
+// WebSocket upgrades used to be routed around the WAF (issue #195). Upgrade
+// headers are set by the client, so the WAF now inspects every request;
+// coraza-caddy passes WebSocket handshakes through.
 // ---------------------------------------------------------------------------
 
-// Pull a deeply-nested handler tree apart for assertions
-function subrouteOf(entry: Record<string, unknown>) {
-  return entry as {
-    handler: string;
-    routes: Array<{ match: Array<Record<string, unknown>>; handle: Array<Record<string, unknown>> }>;
-  };
-}
-
-describe('buildWafHandlerEntry — WebSocket bypass', () => {
-  it('returns the bare WAF handler when allowWebsocket=false', () => {
-    const entry = buildWafHandlerEntry(baseWaf, false);
+describe('buildWafHandlerEntry', () => {
+  it('is the WAF handler itself, with no route that could skip it', () => {
+    const entry = buildWafHandlerEntry({ ...baseWaf, load_owasp_crs: true });
     expect(entry.handler).toBe('waf');
-    expect(typeof entry.directives).toBe('string');
+    expect(entry.load_owasp_crs).toBe(true);
+    expect(entry).not.toHaveProperty('routes');
+    expect(JSON.stringify(entry)).not.toMatch(/"Upgrade"|"not"/);
   });
 
-  it('returns the bare WAF handler when allowWebsocket not provided (default false)', () => {
-    const entry = buildWafHandlerEntry(baseWaf);
-    expect(entry.handler).toBe('waf');
-  });
-
-  it('wraps the WAF handler in a subroute when allowWebsocket=true', () => {
-    const entry = subrouteOf(buildWafHandlerEntry(baseWaf, true));
-    expect(entry.handler).toBe('subroute');
-    expect(entry.routes).toHaveLength(1);
-    // The inner route's only handler is the actual WAF handler
-    expect(entry.routes[0].handle).toHaveLength(1);
-    expect(entry.routes[0].handle[0].handler).toBe('waf');
-  });
-
-  it('subroute matches everything EXCEPT WebSocket upgrade requests', () => {
-    const entry = subrouteOf(buildWafHandlerEntry(baseWaf, true));
-    const match = entry.routes[0].match[0];
-    // A `not` matcher on the WebSocket upgrade headers — WAF runs for non-WS only
-    const not = match.not as Array<Record<string, unknown>>;
-    expect(Array.isArray(not)).toBe(true);
-    const header = not[0].header as Record<string, string[]>;
-    expect(header.Connection).toEqual(['*Upgrade*']);
-    expect(header.Upgrade).toEqual(['websocket']);
-  });
-
-  it('does NOT emit a ctl:ruleEngine=off SecLang bypass (the broken approach)', () => {
-    const entry = subrouteOf(buildWafHandlerEntry(baseWaf, true));
-    const directives = entry.routes[0].handle[0].directives as string;
-    expect(directives).not.toContain('ctl:ruleEngine=off');
-  });
-
-  it('preserves the full WAF directive set inside the bypass subroute', () => {
-    const entry = subrouteOf(buildWafHandlerEntry({ ...baseWaf, load_owasp_crs: true }, true));
-    const wafHandler = entry.routes[0].handle[0];
-    const directives = wafHandler.directives as string;
-    expect(directives).toContain('SecRuleEngine On');
-    expect(directives).toContain('SecAuditEngine RelevantOnly');
-    expect(directives).toContain('Include @owasp_crs/*.conf');
-    // load_owasp_crs flag must survive the wrapping
-    expect(wafHandler.load_owasp_crs).toBe(true);
-  });
-
-  it('keeps custom directives inside the bypass subroute', () => {
-    const entry = subrouteOf(buildWafHandlerEntry({
+  it('keeps the full directive set and custom rules', () => {
+    const entry = buildWafHandlerEntry({
       ...baseWaf,
+      load_owasp_crs: true,
       custom_directives: 'SecRule ARGS "@contains evil" "id:9001,deny"',
-    }, true));
-    const directives = entry.routes[0].handle[0].directives as string;
+    });
+    const directives = entry.directives as string;
+    expect(directives).toContain('SecRuleEngine On');
+    expect(directives).toContain('Include @owasp_crs/*.conf');
     expect(directives).toContain('SecRule ARGS "@contains evil"');
+    expect(directives).not.toContain('ctl:ruleEngine=off');
   });
 });
 
@@ -973,14 +925,14 @@ describe('buildWafHandler — dropped directive warning', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const waf = { ...baseWaf, custom_directives: 'SecRule ARGS "@pmFromFile /etc/warn-test" "id:9401,deny"' };
 
-    buildWafHandlerEntry(waf, false, 'proxy host "app.example.com"');
-    buildWafHandlerEntry(waf, false, 'proxy host "app.example.com"');
+    buildWafHandlerEntry(waf, 'proxy host "app.example.com"');
+    buildWafHandlerEntry(waf, 'proxy host "app.example.com"');
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('proxy host "app.example.com"');
     expect(warn.mock.calls[0][0]).toContain('@pmFromFile /etc/warn-test');
     expect(warn.mock.calls[0][0]).toMatch(/reads files or runs programs/);
 
-    buildWafHandlerEntry(waf, false, 'proxy host "other.example.com"');
+    buildWafHandlerEntry(waf, 'proxy host "other.example.com"');
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
@@ -996,7 +948,7 @@ describe('buildWafHandler — dropped directive warning', () => {
     ];
     for (const { label, config } of hosts) {
       const effective = resolveEffectiveWaf(global, config)!;
-      buildWafHandlerEntry(effective, false, wafDirectiveSource(global, config, label));
+      buildWafHandlerEntry(effective, wafDirectiveSource(global, config, label));
     }
 
     const messages = warn.mock.calls.map((args) => String(args[0]));
@@ -1018,7 +970,7 @@ describe('buildWafHandler — dropped directive warning', () => {
       waf_mode: 'override' as const,
       custom_directives: 'SecRule ARGS "@pmFromFile /etc/warn-override" "id:9406,deny"',
     };
-    buildWafHandlerEntry(resolveEffectiveWaf(global, config)!, false, wafDirectiveSource(global, config, 'proxy host "d"'));
+    buildWafHandlerEntry(resolveEffectiveWaf(global, config)!, wafDirectiveSource(global, config, 'proxy host "d"'));
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toContain('[waf] proxy host "d":');
   });

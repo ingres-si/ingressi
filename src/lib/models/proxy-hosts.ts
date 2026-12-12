@@ -651,7 +651,6 @@ export type ProxyHost = {
   sslForced: boolean;
   hstsEnabled: boolean;
   hstsSubdomains: boolean;
-  allowWebsocket: boolean;
   preserveHostHeader: boolean;
   skipHttpsHostnameValidation: boolean;
   enabled: boolean;
@@ -693,7 +692,6 @@ export type ProxyHostInput = {
   sslForced?: boolean;
   hstsEnabled?: boolean;
   hstsSubdomains?: boolean;
-  allowWebsocket?: boolean;
   preserveHostHeader?: boolean;
   skipHttpsHostnameValidation?: boolean;
   enabled?: boolean;
@@ -2628,7 +2626,6 @@ function parseProxyHost(row: ProxyHostRow): ProxyHost {
     sslForced: row.sslForced,
     hstsEnabled: row.hstsEnabled,
     hstsSubdomains: row.hstsSubdomains,
-    allowWebsocket: row.allowWebsocket,
     preserveHostHeader: row.preserveHostHeader,
     skipHttpsHostnameValidation: row.skipHttpsHostnameValidation,
     enabled: row.enabled,
@@ -2818,7 +2815,6 @@ export async function createProxyHost(rawInput: ProxyHostInput, actorUserId: num
         sslForced: input.sslForced ?? true,
         hstsEnabled: input.hstsEnabled ?? true,
         hstsSubdomains: input.hstsSubdomains ?? false,
-        allowWebsocket: input.allowWebsocket ?? true,
         preserveHostHeader: input.preserveHostHeader ?? true,
         meta,
         skipHttpsHostnameValidation: input.skipHttpsHostnameValidation ?? false,
@@ -2976,7 +2972,6 @@ export async function updateProxyHost(id: number, rawInput: Partial<ProxyHostInp
       sslForced: input.sslForced ?? existing.sslForced,
       hstsEnabled: input.hstsEnabled ?? existing.hstsEnabled,
       hstsSubdomains: input.hstsSubdomains ?? existing.hstsSubdomains,
-      allowWebsocket: input.allowWebsocket ?? existing.allowWebsocket,
       preserveHostHeader: input.preserveHostHeader ?? existing.preserveHostHeader,
       meta,
       skipHttpsHostnameValidation: input.skipHttpsHostnameValidation ?? existing.skipHttpsHostnameValidation,

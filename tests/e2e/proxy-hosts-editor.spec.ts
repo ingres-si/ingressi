@@ -113,7 +113,7 @@ test.describe('Proxy host editor', () => {
       // Nothing changed: no bar on the host's page.
       await expect(bar).toHaveCount(0);
 
-      await setEditorSwitch(page, 'WebSockets', false);
+      await setEditorSwitch(page, 'Skip upstream certificate check', true);
       await openEditorSection(page, 'Headers');
       await setEditorSwitch(page, 'Send the HSTS header', false);
       await expect(bar).toContainText('2 unsaved changes');
@@ -123,7 +123,7 @@ test.describe('Proxy host editor', () => {
       // Its name follows the count: "Review 2 changes to …", then "Review 1 change to …" after an undo.
       const review = page.getByRole('region', { name: /^Review \d+ changes? to Review Host$/ });
       await expect(review).toBeVisible();
-      await expect(review.getByRole('listitem').filter({ hasText: 'WebSockets' })).toBeVisible();
+      await expect(review.getByRole('listitem').filter({ hasText: 'Skip upstream certificate check' })).toBeVisible();
       // The preview has answered: the impact is listed and, with no approval needed, the change saves at once.
       await expect(review.getByText(/Reloads its configuration on this node/)).toBeVisible({ timeout: 15_000 });
       await expect(review.getByRole('button', { name: 'Save changes' })).toBeEnabled();
@@ -134,7 +134,8 @@ test.describe('Proxy host editor', () => {
       await expect(bar.getByText('Saved', { exact: true })).toBeVisible({ timeout: 15_000 });
 
       const saved = await getHost(page, host.id);
-      expect(saved).toMatchObject({ allowWebsocket: false, hstsEnabled: true });
+      expect(saved).toMatchObject({ skipHttpsHostnameValidation: true, hstsEnabled: true });
+      expect(saved).not.toHaveProperty('allowWebsocket');
 
       // Still on Headers after saving; the switch is in Routing.
       await openEditorSection(page, 'Routing');
@@ -291,7 +292,7 @@ test.describe('Proxy host editor', () => {
     const host = await createHost(page, { name: 'Leave Host', domains: ['leave.local'], upstreams: ['localhost:9985'] });
     try {
       await openHostEditor(page, host.id);
-      await setEditorSwitch(page, 'WebSockets', false);
+      await setEditorSwitch(page, 'Preserve Host header', false);
       page.once('dialog', (dialog) => dialog.dismiss());
       await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Audit log' }).click();
       await expect(page).toHaveURL(new RegExp(`/proxy-hosts/${host.id}#routing$`));

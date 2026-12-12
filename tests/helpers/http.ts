@@ -197,3 +197,99 @@ export function wsHandshake(
     });
   });
 }
+
+export interface WsEchoResult {
+  /** Status code of the handshake response, or 0 without a parseable status line. */
+  statusCode: number;
+  /** Text of the first frame the server sent after the handshake, or null if none arrived. */
+  message: string | null;
+}
+
+/**
+ * Opens a WebSocket to Caddy (localhost:80), sends one text message and
+ * returns the first text frame that comes back. Proves data flows over the
+ * upgraded connection, not only that the handshake answered 101.
+ */
+export function wsEcho(domain: string, path: string, message: string): Promise<WsEchoResult> {
+  return new Promise((resolve, reject) => {
+    const key = crypto.randomBytes(16).toString('base64');
+    const socket = net.connect(80, '127.0.0.1');
+    let buf = Buffer.alloc(0);
+    let statusCode: number | null = null;
+    let done = false;
+
+    const finish = (result: WsEchoResult) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error(`WebSocket echo on "${domain}${path}" timed out (status ${statusCode}, raw: ${JSON.stringify(buf.toString('latin1').slice(0, 200))})`));
+    }, 10_000);
+
+    const maskedTextFrame = (text: string) => {
+      const payload = Buffer.from(text, 'utf8');
+      if (payload.length > 125) throw new Error('wsEcho sends short messages only');
+      const mask = crypto.randomBytes(4);
+      const masked = Buffer.from(payload.map((byte, i) => byte ^ mask[i % 4]));
+      return Buffer.concat([Buffer.from([0x81, 0x80 | payload.length]), mask, masked]);
+    };
+
+    socket.on('connect', () => {
+      socket.write(
+        [
+          `GET ${path} HTTP/1.1`,
+          `Host: ${domain}`,
+          'Upgrade: websocket',
+          'Connection: Upgrade',
+          `Sec-WebSocket-Key: ${key}`,
+          'Sec-WebSocket-Version: 13',
+          '',
+          '',
+        ].join('\r\n')
+      );
+    });
+
+    socket.on('data', (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      if (statusCode === null) {
+        const end = buf.indexOf('\r\n\r\n');
+        if (end === -1) return;
+        const match = buf.subarray(0, end).toString('latin1').match(/^HTTP\/\d(?:\.\d)?\s+(\d{3})/);
+        statusCode = match ? parseInt(match[1], 10) : 0;
+        buf = buf.subarray(end + 4);
+        if (statusCode !== 101) return finish({ statusCode, message: null });
+        socket.write(maskedTextFrame(message));
+      }
+      // Server frames are unmasked; read the first text frame (short or 16-bit length).
+      while (buf.length >= 2) {
+        const opcode = buf[0] & 0x0f;
+        let length = buf[1] & 0x7f;
+        let offset = 2;
+        if (length === 126) {
+          if (buf.length < 4) return;
+          length = buf.readUInt16BE(2);
+          offset = 4;
+        } else if (length === 127) {
+          return finish({ statusCode, message: null });
+        }
+        if (buf.length < offset + length) return;
+        const payload = buf.subarray(offset, offset + length);
+        buf = buf.subarray(offset + length);
+        if (opcode === 0x1) return finish({ statusCode, message: payload.toString('utf8') });
+        if (opcode === 0x8) return finish({ statusCode, message: null });
+      }
+    });
+
+    socket.on('end', () => finish({ statusCode: statusCode ?? 0, message: null }));
+    socket.on('error', (err) => {
+      if (done) return;
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}

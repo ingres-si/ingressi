@@ -232,7 +232,6 @@ type ProxyHostRow = {
   sslForced: number;
   hstsEnabled: number;
   hstsSubdomains: number;
-  allowWebsocket: number;
   preserveHostHeader: number;
   skipHttpsHostnameValidation: number;
   meta: string | null;
@@ -1550,7 +1549,6 @@ async function buildProxyRoutes(
         { handler: 'log_append', key: WAF_TRANSACTION_LOG_FIELD, value: '{http.transaction_id}' },
         buildWafHandlerEntry(
           effectiveWaf,
-          Boolean(row.allowWebsocket),
           wafDirectiveSource(options.globalWaf ?? null, meta.waf, `proxy host "${row.name}" (${domains.join(", ")})`),
           wafExclusionsForHost(options.wafExclusions ?? [], row.id, meta.waf)
         )
@@ -3284,7 +3282,6 @@ async function buildCaddyDocumentFromDatabase() {
         sslForced: proxyHosts.sslForced,
         hstsEnabled: proxyHosts.hstsEnabled,
         hstsSubdomains: proxyHosts.hstsSubdomains,
-        allowWebsocket: proxyHosts.allowWebsocket,
         preserveHostHeader: proxyHosts.preserveHostHeader,
         skipHttpsHostnameValidation: proxyHosts.skipHttpsHostnameValidation,
         meta: proxyHosts.meta,
@@ -3349,7 +3346,6 @@ async function buildCaddyDocumentFromDatabase() {
     sslForced: h.sslForced ? 1 : 0,
     hstsEnabled: h.hstsEnabled ? 1 : 0,
     hstsSubdomains: h.hstsSubdomains ? 1 : 0,
-    allowWebsocket: h.allowWebsocket ? 1 : 0,
     preserveHostHeader: h.preserveHostHeader ? 1 : 0,
     skipHttpsHostnameValidation: h.skipHttpsHostnameValidation ? 1 : 0,
     meta: h.meta,

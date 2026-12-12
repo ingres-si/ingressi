@@ -14,7 +14,6 @@ function host(extra: Partial<ProxyHost> = {}): ProxyHost {
     sslForced: true,
     hstsEnabled: true,
     hstsSubdomains: false,
-    allowWebsocket: true,
     preserveHostHeader: true,
     skipHttpsHostnameValidation: false,
     enabled: true,
@@ -73,7 +72,7 @@ describe('hostConfigSummaries', () => {
     const rows = hostConfigSummaries(host(), NONE, ACME);
     expect(rows.map((row) => row.section)).toEqual(['routing', 'security', 'access', 'certificate', 'headers']);
     expect(Object.fromEntries(rows.map((row) => [row.section, row.summary]))).toEqual({
-      routing: '1 upstream over HTTPS · no health checks · WebSockets on',
+      routing: '1 upstream over HTTPS · no health checks',
       security: 'WAF off · no rate limit',
       access: 'Public: anyone who reaches the domain gets through',
       certificate: "Let's Encrypt · renews automatically · expires 28 Dec 2026 · HTTP redirects to HTTPS",
@@ -101,7 +100,7 @@ describe('hostConfigSummaries', () => {
       { visible: false, automatic: true }
     );
     const byId = Object.fromEntries(rows.map((row) => [row.section, row.summary]));
-    expect(byId.routing).toBe('2 upstreams · least connections load balancing · health checks on · WebSockets on');
+    expect(byId.routing).toBe('2 upstreams · least connections load balancing · health checks on');
     expect(byId.security).toBe('WAF blocks · 2 rate limit rules');
     expect(byId.access).toBe('Sign-in with dashboard accounts · access list "Office" · 1 blocked path');
     expect(byId.certificate).toBe('Obtained automatically · HTTP not redirected');

@@ -216,7 +216,8 @@ function isProxyHost(value: unknown): value is SyncPayload["data"]["proxyHosts"]
     isBoolean(value.sslForced) &&
     isBoolean(value.hstsEnabled) &&
     isBoolean(value.hstsSubdomains) &&
-    isBoolean(value.allowWebsocket) &&
+    // Not used since the WebSockets switch was removed; older masters still send it.
+    (value.allowWebsocket === undefined || isBoolean(value.allowWebsocket)) &&
     isBoolean(value.preserveHostHeader) &&
     isNullableString(value.meta) &&
     isBoolean(value.enabled) &&

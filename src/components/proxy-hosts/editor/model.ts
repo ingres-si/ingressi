@@ -206,7 +206,6 @@ export type HostForm = {
   domains: string[];
   upstreams: UpstreamRow[];
   lb: LbForm;
-  allowWebsocket: boolean;
   preserveHostHeader: boolean;
   skipHttpsHostnameValidation: boolean;
   locationRules: LocationRuleRow[];
@@ -607,7 +606,6 @@ export function hostToForm(host: ProxyHost, context: FormContext = {}): HostForm
     domains: [...host.domains],
     upstreams: host.upstreams.length > 0 ? upstreamRows(host.upstreams) : [{ key: rowKey("up"), scheme: "http://", address: "" }],
     lb: lbToForm(host.loadBalancer),
-    allowWebsocket: host.allowWebsocket,
     preserveHostHeader: host.preserveHostHeader,
     skipHttpsHostnameValidation: host.skipHttpsHostnameValidation,
     locationRules: host.locationRules.map((rule) => ({
@@ -692,7 +690,6 @@ export function newHostForm(
     domains: options.initialDomain ? [options.initialDomain] : [],
     upstreams: [{ key: rowKey("up"), scheme: "http://", address: "" }],
     lb: emptyLb(),
-    allowWebsocket: true,
     preserveHostHeader: true,
     skipHttpsHostnameValidation: false,
     locationRules: [],
@@ -924,7 +921,6 @@ export function formToInput(form: HostForm, saved: HostForm, base: ProxyHost | n
     domains: [...form.domains],
     upstreams: serializeUpstreams(form.upstreams),
     loadBalancer: form.lb.enabled || base?.loadBalancer ? lbToInput(form.lb) : base ? null : undefined,
-    allowWebsocket: form.allowWebsocket,
     preserveHostHeader: form.preserveHostHeader,
     skipHttpsHostnameValidation: form.skipHttpsHostnameValidation,
     locationRules,
