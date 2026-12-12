@@ -2,6 +2,19 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
+## Upgrading to v2.13.0
+
+- **The bundled PostgreSQL is now PostgreSQL 19.** This only matters if you run `docker-compose.postgres.yml` and update it from this repository. A PostgreSQL 17 volume does not start under PostgreSQL 19: the `postgres` container exits and the stack waits for it. Your data stays untouched. Before you update the file, dump the database. Then recreate `postgres` on a fresh volume and restore the dump before you start `web`. See [postgresql.md](postgresql.md#upgrades). If you keep your current `docker-compose.postgres.yml`, nothing changes. Your own PostgreSQL server needs nothing.
+- **Certificates use ECDSA P-384 keys.** Caddy used its default key type, P-256, which Chrome stops trusting for CA keys from March 15, 2027. Use **RSA 4096** instead for clients without ECDSA (**Certificates → Certificate settings → Certificate authority → Key type**). Existing certificates switch keys at their next renewal. A custom ACME directory must accept the chosen key type. REST: `keyType` in the `acme` settings group (`p384` or `rsa4096`). See [certificates.md](certificates.md#obtaining-and-storing-certificates).
+- **The WAF inspects WebSocket upgrade requests.** It used to skip every request that carried WebSocket upgrade headers, so it never inspected those requests. It now inspects them like any other request. WebSockets keep working on WAF-protected hosts. The host editor's **WebSockets** switch is gone: Caddy proxies WebSockets on every host, as it always did. REST: `allowWebsocket` is no longer returned, and it is ignored when sent.
+- **Managed certificates cover all of their configured domains.** A managed certificate with auto-renew that a proxy host uses is now obtained for every domain configured on it, not only for the hosts' own names. This includes a wildcard certificate covering ACME hosts.
+- **L4 ports come back after Caddy is recreated on its own.** The L4 port manager checks that Caddy's container still publishes the L4 ports. If it doesn't, the manager reapplies them. (#421)
+- **Dependency updates.**
+  - The Caddy image is built with Go 1.27.5 and coraza-caddy 2.7.0, with OWASP CRS 4.30.
+  - Litestream 0.5.20.
+  - The production and development dependency groups.
+- No database migration.
+
 ## Upgrading to v2.12.0
 
 - **Default alert channels and bulk rule actions.** Alert channels can be marked as default (`isDefault`), and built-in rules (along with any rule set to **Default channels**, `useDefaultChannels: true`) notify them automatically without editing every rule. The Rules tab also supports selecting multiple rules to assign channels, enable or disable them in one action.
