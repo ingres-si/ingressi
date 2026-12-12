@@ -7,6 +7,7 @@ import { normalizeResponseHeadersSettings, ResponseHeadersValidationError } from
 import { normalizeProxyProtocolRanges } from "./proxy-protocol";
 import { ApiValidationError } from "./api-errors";
 import { WAF_TUNING_KEYS, wafTuningError } from "./waf-tuning";
+import { ACME_KEY_TYPES, isAcmeKeyType } from "./acme-key-types";
 
 export class SettingsValidationError extends Error {
   constructor(message: string) {
@@ -178,10 +179,13 @@ function validateGeneral(value: Record<string, unknown>): void {
 }
 
 function validateAcme(value: Record<string, unknown>): void {
-  onlyKeys(value, ["caUrl", "caRootPem"], "ACME settings");
+  onlyKeys(value, ["caUrl", "caRootPem", "keyType"], "ACME settings");
   optionalString(value, "caUrl", "acme", 4096);
   optionalMultilineString(value, "caRootPem", "acme", 1024 * 1024);
   if (typeof value.caUrl === "string" && value.caUrl.length > 0) httpUrl(value.caUrl, "acme.caUrl");
+  if (value.keyType !== undefined && !isAcmeKeyType(value.keyType)) {
+    invalid(`acme.keyType must be one of: ${ACME_KEY_TYPES.join(", ")}`);
+  }
 }
 
 function validateCloudflare(value: Record<string, unknown>): void {

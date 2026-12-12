@@ -224,6 +224,15 @@ describe('certificate inventory', () => {
     expect(document.findings.find((item) => item.code === 'certificate_expired')?.severity).toBe('medium');
   });
 
+  it('states the key type of new automatic certificates', async () => {
+    const before = await build('certificate_inventory');
+    expect(rowOf(sectionOf(before, 'acme'), 'item', 'Key type of new certificates').value).toBe('ECDSA P-256');
+
+    await ctx.db.insert(schema.settings).values({ key: 'acme', value: JSON.stringify({ keyType: 'p384' }), updatedAt: NOW.toISOString() });
+    const after = await build('certificate_inventory');
+    expect(rowOf(sectionOf(after, 'acme'), 'item', 'Key type of new certificates').value).toBe('ECDSA P-384');
+  });
+
   it('names a custom ACME CA by host only', async () => {
     await ctx.db.insert(schema.settings).values({ key: 'acme', value: JSON.stringify({ caUrl: 'https://acme.example.test/directory?token=x' }), updatedAt: NOW.toISOString() });
     const document = await build('certificate_inventory');

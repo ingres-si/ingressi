@@ -35,8 +35,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   {
     id: "acme",
     name: "Certificate authority",
-    desc: "Let's Encrypt or your own ACME directory, and the contact e-mail",
-    keywords: ["acme", "lets encrypt", "certificate authority", "directory", "step-ca", "internal ca", "pem", "contact email", "tls"],
+    desc: "Let's Encrypt or your own ACME directory, the key type and the contact e-mail",
+    keywords: ["acme", "lets encrypt", "certificate authority", "directory", "step-ca", "internal ca", "pem", "contact email", "tls", "key type", "ecdsa", "p-256", "p-384", "rsa"],
     page: "Certificate settings",
     href: "/certificates/settings",
   },

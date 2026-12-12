@@ -13,6 +13,7 @@ import { SectionCard } from "@/components/ui/SectionCard";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import type { AcmeSettings, DnsSettings, GeneralSettings } from "@/lib/settings";
+import { ACME_KEY_TYPES, effectiveAcmeKeyType, type AcmeKeyType } from "@/src/lib/acme-key-types";
 import type { DnsProviderApiStatus, DnsProviderDefinition } from "@/src/lib/dns-providers";
 import CertificateStorageSection from "@/ee/high-availability/ui/CertificateStorageSection";
 import type { CertificateStorageView } from "@/ee/high-availability/types";
@@ -36,6 +37,14 @@ import { updateAcmeSettingsAction, updateDnsProviderSettingsAction, updateDnsSet
 import { useUnsavedWarning } from "../../settings/use-unsaved-warning";
 
 type Issuer = "le" | "custom";
+
+/** Short names for the key type choice; P-256 is Caddy's default. */
+const KEY_TYPE_CHOICES: Record<AcmeKeyType, string> = {
+  p256: "P-256 (default)",
+  p384: "P-384",
+  rsa2048: "RSA 2048",
+  rsa4096: "RSA 4096",
+};
 
 export type CertificateSettingsProps = {
   acme: AcmeSettings | null;
@@ -124,6 +133,7 @@ function AuthorityCard({
 }) {
   const [override, setOverride] = useState(overrides.acme);
   const [issuer, setIssuer] = useState<Issuer>(acme?.caUrl ? "custom" : "le");
+  const [keyType, setKeyType] = useState<AcmeKeyType>(effectiveAcmeKeyType(acme?.keyType));
   const disabled = isSlave && !override;
   // The contact e-mail is a general setting; on a replica it follows the override saved under Settings, General.
   const contactDisabled = isSlave && !overrides.general;
@@ -180,6 +190,20 @@ function AuthorityCard({
               <input type="hidden" name="caRootPem" value="" />
             </>
           )}
+          <SettingRow
+            label="Key type"
+            labelId="settings-acme-key-type"
+            hint="ECDSA or RSA, for certificates obtained or renewed from now on. Issued certificates keep their key until renewal."
+          >
+            <ChoiceField
+              name="keyType"
+              label="Key type"
+              value={keyType}
+              onChange={setKeyType}
+              disabled={disabled}
+              options={ACME_KEY_TYPES.map((type) => ({ value: type, label: KEY_TYPE_CHOICES[type] }))}
+            />
+          </SettingRow>
         </SettingRows>
       </SettingsForm>
       <SettingsForm action={updateGeneralSettingsAction} order={1}>

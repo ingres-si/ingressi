@@ -62,6 +62,7 @@ import { buildProxyProtocolListenerWrappers } from "./proxy-protocol";
 import { isReservedL4Port } from "./l4-reserved-ports";
 import { buildDnsChallengeConfig, type DnsProviderCredentials } from "./dns-providers";
 import { parseStoredCertificateProviderOptions } from "./certificate-provider-options";
+import { isAcmeKeyType } from "./acme-key-types";
 import { syncInstances } from "./instance-sync";
 import { noteCaddyApplyFailure } from "./apply-observer";
 import { deferCaddyApplyToBatch } from "./change-batch";
@@ -2876,6 +2877,9 @@ export async function buildTlsAutomation(
   const acmeSettings = options.acmeSettings ?? await getAcmeSettings();
   const customAcmeUrl = acmeSettings?.caUrl?.trim() || null;
   const acmeRootPath = syncAcmeCaRootFile(acmeSettings?.caRootPem);
+  // Key type of the certificates Caddy obtains; without it Caddy uses ECDSA P-256.
+  const storedKeyType = acmeSettings?.keyType;
+  const keyType = isAcmeKeyType(storedKeyType) ? storedKeyType : null;
 
   const applyAcmeOverrides = (issuer: Record<string, unknown>) => {
     if (customAcmeUrl) {
@@ -2911,6 +2915,7 @@ export async function buildTlsAutomation(
 
       policies.push({
         subjects,
+        ...(keyType ? { key_type: keyType } : {}),
         issuers: [issuer]
       });
     }
@@ -2962,6 +2967,7 @@ export async function buildTlsAutomation(
 
       policies.push({
         subjects: subjectGroup,
+        ...(keyType ? { key_type: keyType } : {}),
         issuers: [issuer]
       });
     }

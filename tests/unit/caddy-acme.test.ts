@@ -99,3 +99,59 @@ describe('buildTlsAutomation — custom ACME directory', () => {
     expect(issuer.ca).toBe('https://ca.internal.example.com/acme/acme/directory');
   });
 });
+
+describe('buildTlsAutomation — certificate key type', () => {
+  const MANAGED_USAGE = () =>
+    new Map<number, any>([
+      [
+        1,
+        {
+          certificate: {
+            id: 1,
+            type: 'managed',
+            autoRenew: true,
+            domainNames: 'managed.example.com',
+            providerOptions: null,
+          },
+          domains: new Set(['managed.example.com']),
+        },
+      ],
+    ]);
+
+  async function policies(usage: Map<number, any>, autoManaged: string[], acmeSettings: AcmeSettings) {
+    const result = await buildTlsAutomation(usage, new Set(autoManaged), { dnsSettings: NO_DNS, acmeSettings });
+    return (result.tlsApp as any).automation.policies as any[];
+  }
+
+  it('leaves key_type out when no key type is set, so Caddy keeps its P-256 default', async () => {
+    const [policy] = await policies(new Map(), ['example.com'], {});
+    expect(policy).not.toHaveProperty('key_type');
+  });
+
+  it.each(['p256', 'p384', 'rsa2048', 'rsa4096'] as const)('sets key_type %s on the automatic certificates policy', async (keyType) => {
+    const [policy] = await policies(new Map(), ['example.com'], { keyType });
+    expect(policy.key_type).toBe(keyType);
+    expect(policy.subjects).toEqual(['example.com']);
+  });
+
+  it('sets key_type on managed certificate policies too', async () => {
+    const all = await policies(MANAGED_USAGE(), ['example.com'], { keyType: 'p384' });
+    expect(all.length).toBeGreaterThanOrEqual(2);
+    for (const policy of all) expect(policy.key_type).toBe('p384');
+    expect(all.some((policy) => policy.subjects.includes('managed.example.com'))).toBe(true);
+  });
+
+  it('ignores a stored key type Caddy would not accept', async () => {
+    const [policy] = await policies(new Map(), ['example.com'], { keyType: 'ed448' as any });
+    expect(policy).not.toHaveProperty('key_type');
+  });
+
+  it('keeps the custom directory alongside the key type', async () => {
+    const [policy] = await policies(new Map(), ['example.com'], {
+      caUrl: 'https://ca.internal.example.com/acme/acme/directory',
+      keyType: 'rsa4096',
+    });
+    expect(policy.key_type).toBe('rsa4096');
+    expect(policy.issuers[0].ca).toBe('https://ca.internal.example.com/acme/acme/directory');
+  });
+});

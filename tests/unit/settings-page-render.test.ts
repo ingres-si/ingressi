@@ -201,6 +201,22 @@ describe('Certificate settings page', () => {
     return decode(renderToStaticMarkup(createElement(CertificateSettingsClient, props)));
   }
 
+  it('shows the certificate key type, P-256 by default and the saved one otherwise', () => {
+    const fallback = render();
+    expect(fallback).toContain('id="settings-acme-key-type"');
+    expect(fallback).toMatch(/role="group" aria-label="Key type"/);
+    for (const label of ['P-256 (default)', 'P-384', 'RSA 2048', 'RSA 4096']) expect(fallback).toContain(`>${label}</button>`);
+    expect(fallback).toContain('<input type="hidden" name="keyType" value="p256"/>');
+    expect(fallback).toMatch(/aria-pressed="true"[^>]*>P-256 \(default\)</);
+
+    const saved = render({ acme: { keyType: 'p384' } });
+    expect(saved).toContain('<input type="hidden" name="keyType" value="p384"/>');
+    expect(saved).toMatch(/aria-pressed="true"[^>]*>P-384</);
+
+    const unknown = render({ acme: { keyType: 'ed25519' as any } });
+    expect(unknown).toContain('<input type="hidden" name="keyType" value="p256"/>');
+  });
+
   it('holds the CA, the contact e-mail, DNS-01 providers and resolvers, and certificate storage', () => {
     const html = render();
     expect(html).toMatch(/<h1[^>]*>Certificate settings/);
