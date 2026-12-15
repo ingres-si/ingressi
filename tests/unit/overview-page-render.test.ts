@@ -167,7 +167,8 @@ describe('the overview', () => {
       attention: { generatedAt: GENERATED, truncated: false, counts: { critical: 0, warning: 0, info: 0 }, sources: [{ id: 'my_reviews', label: 'Your access reviews', status: 'ok', items: 0 }], items: [], notifying: null },
       traffic: null, hosts: null, nodes: null, changes: null,
     }));
-    expect(html).toContain('Nothing needs attention right now');
+    expect(html).toContain('All clear');
+    expect(html).not.toContain('attention-list');
     expect(html).not.toContain('Checked:');
     expect(html).toContain('Nothing else to show for your role');
     expect(html).not.toContain('Time range');
