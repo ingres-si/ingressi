@@ -104,8 +104,8 @@ github.com/caddy-dns/cloudflare v0.2.4 h1:h51SY6+JeevBcPtQ6xZxGRakYzbGiOXeJCFowQ
 github.com/caddy-dns/cloudflare v0.2.4/go.mod h1:Rge8GoKEa65RIUd1GQ9DmOmnjD9FMztz5yiaKvf351E=
 github.com/caddy-dns/cloudns v1.2.0 h1:7D2DZugMV679jh3781gaIae68cAT94bf9St1ggeGGX0=
 github.com/caddy-dns/cloudns v1.2.0/go.mod h1:I8Ytu8SMt9XO81KAK5gl0vMAvr8qMFdYb9pfoMW1Y+w=
-github.com/caddy-dns/desec v1.1.0 h1:wIcSMPmn5FVJtqY606z0mOTO/eaSZfxDbHhgZRXnN2U=
-github.com/caddy-dns/desec v1.1.0/go.mod h1:DVuilduWR0k1NdLRNnPelWnGEAwa6bw5T/DqLGytFV0=
+github.com/caddy-dns/desec v1.1.1 h1:xdLVsx8Xz+UBUCRsEtHnJYSjGuULoQi0W17AVFr6qgM=
+github.com/caddy-dns/desec v1.1.1/go.mod h1:yRK7TJTndq+uIVRbF/7wR0BqkiebqRxRuIbFL4do2rY=
 github.com/caddy-dns/digitalocean v0.0.0-20250606074528-04bde2867106 h1:thmrafvy+dJ7ga+sNkfvRj8cU2g1alDCJJm/lVENwDw=
 github.com/caddy-dns/digitalocean v0.0.0-20250606074528-04bde2867106/go.mod h1:VD9PveKfutM9eOfBUyB2NOxzCROsS5sAiI2B/PCH+e4=
 github.com/caddy-dns/duckdns v0.5.0 h1:XD2xNOzsMZpYTiaXWpJE2i3iWfMucIs8lE+QvuuRjYk=
