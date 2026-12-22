@@ -111,10 +111,22 @@ function certificate(cert: HostCertificate, host: ProxyHost): string {
   return parts.join(" · ");
 }
 
+function headerRuleCount(headers: ProxyHost["headers"]): number {
+  if (!headers) return 0;
+  return (
+    Object.keys(headers.request?.set ?? {}).length +
+    (headers.request?.remove?.length ?? 0) +
+    Object.keys(headers.response?.set ?? {}).length +
+    (headers.response?.remove?.length ?? 0)
+  );
+}
+
 function headers(host: ProxyHost): string {
   const parts: string[] = [];
   parts.push(host.hstsEnabled ? (host.hstsSubdomains ? "HSTS on, with subdomains" : "HSTS on") : "HSTS off");
   parts.push(host.preserveHostHeader ? "Host header passed through" : "Host header set to the upstream");
+  const customCount = headerRuleCount(host.headers);
+  if (customCount > 0) parts.push(plural(customCount, "header rule"));
   return parts.join(" · ");
 }
 

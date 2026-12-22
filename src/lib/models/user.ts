@@ -10,6 +10,7 @@ import {
   accessLists,
   certificates,
   caCertificates,
+  configVariables,
   issuedClientCertificates,
   proxyHosts,
   l4ProxyHosts,
@@ -789,6 +790,7 @@ async function deleteUserReferences(tx: AppTx, userId: number): Promise<void> {
   await tx.update(accessListRules).set({ createdBy: null }).where(eq(accessListRules.createdBy, userId));
   await tx.update(certificates).set({ createdBy: null }).where(eq(certificates.createdBy, userId));
   await tx.update(caCertificates).set({ createdBy: null }).where(eq(caCertificates.createdBy, userId));
+  await tx.update(configVariables).set({ createdBy: null }).where(eq(configVariables.createdBy, userId));
   await tx.update(issuedClientCertificates).set({ createdBy: null })
     .where(eq(issuedClientCertificates.createdBy, userId));
   await tx.update(mtlsRoles).set({ createdBy: null }).where(eq(mtlsRoles.createdBy, userId));

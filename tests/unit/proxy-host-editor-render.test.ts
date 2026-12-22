@@ -66,6 +66,7 @@ const host: ProxyHost = {
   pathRewrites: [],
   errorPages: [],
   rateLimit: null,
+  headers: null,
   tags: ['prod'],
 };
 

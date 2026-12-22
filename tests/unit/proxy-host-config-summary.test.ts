@@ -40,6 +40,7 @@ function host(extra: Partial<ProxyHost> = {}): ProxyHost {
     pathRewrites: [],
     errorPages: [],
     rateLimit: null,
+    headers: null,
     tags: [],
     ...extra,
   };

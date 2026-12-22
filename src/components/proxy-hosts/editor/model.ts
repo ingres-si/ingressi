@@ -23,6 +23,8 @@ import type {
   RedirectRule,
   WafHostConfig,
 } from "@/lib/models/proxy-hosts";
+import type { HeaderOperations, ProxyHeadersConfig } from "@/lib/caddy-headers";
+import { hasSecretReferences } from "@/lib/config-variables-resolve";
 import type { AuthentikSettings, ForwardAuthSettings, GeoBlockSettings } from "@/lib/settings";
 import type { RateLimitKey } from "@/lib/rate-limit-rules";
 import { hostModeOf, withHostMode, type WafHostMode } from "@/lib/waf-host-mode";
@@ -95,7 +97,77 @@ export type LbForm = {
   passive: { enabled: boolean; failDuration: string; maxFails: string; unhealthyStatus: string; unhealthyLatency: string };
 };
 
-export type LocationRuleRow = { key: string; path: string; upstreams: UpstreamRow[]; lb: LbForm };
+export type HeaderPairRow = { key: string; name: string; value: string };
+
+export type HeadersForm = {
+  requestSet: HeaderPairRow[];
+  requestRemove: string[];
+  responseSet: HeaderPairRow[];
+  responseRemove: string[];
+};
+
+export function emptyHeadersForm(): HeadersForm {
+  return { requestSet: [], requestRemove: [], responseSet: [], responseRemove: [] };
+}
+
+export function headersFormCount(headers: HeadersForm): number {
+  return (
+    headers.requestSet.filter((row) => row.name.trim()).length +
+    headers.requestRemove.filter((name) => name.trim()).length +
+    headers.responseSet.filter((row) => row.name.trim()).length +
+    headers.responseRemove.filter((name) => name.trim()).length
+  );
+}
+
+export function headersToForm(headers: ProxyHeadersConfig | null | undefined): HeadersForm {
+  if (!headers) return emptyHeadersForm();
+  return {
+    requestSet: Object.entries(headers.request?.set ?? {}).map(([name, value]) => ({
+      key: rowKey("hdr"),
+      name,
+      value,
+    })),
+    requestRemove: [...(headers.request?.remove ?? [])],
+    responseSet: Object.entries(headers.response?.set ?? {}).map(([name, value]) => ({
+      key: rowKey("hdr"),
+      name,
+      value,
+    })),
+    responseRemove: [...(headers.response?.remove ?? [])],
+  };
+}
+
+function directionToInput(rows: HeaderPairRow[], remove: string[]): HeaderOperations | undefined {
+  const setEntries = rows
+    .filter((row) => row.name.trim())
+    .map((row) => [row.name.trim(), row.value] as const);
+  const removeList = remove.map((name) => name.trim()).filter(Boolean);
+  if (setEntries.length === 0 && removeList.length === 0) return undefined;
+  const ops: HeaderOperations = {};
+  if (setEntries.length > 0) ops.set = Object.fromEntries(setEntries);
+  if (removeList.length > 0) ops.remove = removeList;
+  return ops;
+}
+
+export function headersFormToInput(headers: HeadersForm): ProxyHeadersConfig | null {
+  const request = directionToInput(headers.requestSet, headers.requestRemove);
+  const response = directionToInput(headers.responseSet, headers.responseRemove);
+  if (!request && !response) return null;
+  const result: ProxyHeadersConfig = {};
+  if (request) result.request = request;
+  if (response) result.response = response;
+  return result;
+}
+
+export type LocationRuleRow = {
+  key: string;
+  path: string;
+  inheritUpstreams: boolean;
+  upstreams: UpstreamRow[];
+  lb: LbForm;
+  stripPrefix: string;
+  headers: HeadersForm;
+};
 
 export type WafForm = {
   mode: WafHostMode;
@@ -227,6 +299,7 @@ export type HostForm = {
   sslForced: boolean;
   hstsEnabled: boolean;
   hstsSubdomains: boolean;
+  headers: HeadersForm;
   redirects: RedirectRow[];
   rewritePrefix: string;
   pathRewrites: PathRewriteRow[];
@@ -611,8 +684,14 @@ export function hostToForm(host: ProxyHost, context: FormContext = {}): HostForm
     locationRules: host.locationRules.map((rule) => ({
       key: rowKey("loc"),
       path: rule.path,
-      upstreams: rule.upstreams.length > 0 ? upstreamRows(rule.upstreams) : [{ key: rowKey("up"), scheme: "http://", address: "" }],
-      lb: rule.loadBalancer?.enabled ? lbToForm(rule.loadBalancer) : emptyLb(),
+      inheritUpstreams: Boolean(rule.inheritUpstreams),
+      upstreams:
+        !rule.inheritUpstreams && rule.upstreams.length > 0
+          ? upstreamRows(rule.upstreams)
+          : [{ key: rowKey("up"), scheme: "http://", address: "" }],
+      lb: !rule.inheritUpstreams && rule.loadBalancer?.enabled ? lbToForm(rule.loadBalancer) : emptyLb(),
+      stripPrefix: rule.stripPrefix ?? "",
+      headers: headersToForm(rule.headers),
     })),
     waf: wafForm(host.waf, context.globalCrs),
     wafDirectives: host.waf?.custom_directives ?? "",
@@ -654,6 +733,7 @@ export function hostToForm(host: ProxyHost, context: FormContext = {}): HostForm
     sslForced: host.sslForced,
     hstsEnabled: host.hstsEnabled,
     hstsSubdomains: host.hstsSubdomains,
+    headers: headersToForm(host.headers),
     redirects: host.redirects.map((rule) => ({ key: rowKey("rd"), from: rule.from, to: rule.to, status: rule.status })),
     rewritePrefix: host.rewrite?.path_prefix ?? "",
     pathRewrites: host.pathRewrites.map((rule) => ({ key: rowKey("rw"), from: rule.from, to: rule.to })),
@@ -711,6 +791,7 @@ export function newHostForm(
     sslForced: true,
     hstsEnabled: true,
     hstsSubdomains: true,
+    headers: emptyHeadersForm(),
     redirects: [],
     rewritePrefix: "",
     pathRewrites: [],
@@ -737,6 +818,17 @@ export function copyHostForm(
   if (!options.canSetCustomJson) {
     form.customPreHandlersJson = "";
     form.customReverseProxyJson = "";
+    form.headers = {
+      ...form.headers,
+      requestSet: form.headers.requestSet.filter((row) => !hasSecretReferences(row.value)),
+    };
+    form.locationRules = form.locationRules.map((rule) => ({
+      ...rule,
+      headers: {
+        ...rule.headers,
+        requestSet: rule.headers.requestSet.filter((row) => !hasSecretReferences(row.value)),
+      },
+    }));
   }
   // Custom WAF directives need waf:write (assertProxyHostWriteAllowed).
   if (options.canSetWafDirectives === false) form.wafDirectives = "";
@@ -899,8 +991,20 @@ function upstreamDnsInput(form: HostForm, base: ProxyHost | null) {
 export function formToInput(form: HostForm, saved: HostForm, base: ProxyHost | null, creating = false): Partial<ProxyHostInput> {
   const geo = geoInput(form, base);
   const locationRules: LocationRuleInput[] = form.locationRules
-    .map((rule) => ({ path: rule.path.trim(), upstreams: serializeUpstreams(rule.upstreams), loadBalancer: locationLb(rule.lb) }))
-    .filter((rule) => rule.path && rule.upstreams.length > 0);
+    .map((rule) => {
+      const upstreams = rule.inheritUpstreams ? [] : serializeUpstreams(rule.upstreams);
+      const stripPrefix = rule.stripPrefix.trim() || null;
+      const headers = headersFormToInput(rule.headers);
+      return {
+        path: rule.path.trim(),
+        ...(rule.inheritUpstreams ? { inheritUpstreams: true } : {}),
+        upstreams,
+        loadBalancer: rule.inheritUpstreams ? null : locationLb(rule.lb),
+        ...(stripPrefix ? { stripPrefix } : {}),
+        ...(headers ? { headers } : {}),
+      };
+    })
+    .filter((rule) => rule.path && (rule.inheritUpstreams || (rule.upstreams?.length ?? 0) > 0));
   const redirects: RedirectRule[] = form.redirects
     .filter((rule) => rule.from.trim() || rule.to.trim())
     .map((rule) => ({ from: rule.from.trim(), to: rule.to.trim(), status: rule.status }));
@@ -942,6 +1046,7 @@ export function formToInput(form: HostForm, saved: HostForm, base: ProxyHost | n
     sslForced: form.sslForced,
     hstsEnabled: form.hstsEnabled,
     hstsSubdomains: form.hstsSubdomains,
+    headers: headersFormToInput(form.headers),
     redirects,
     rewrite: form.rewritePrefix.trim() ? { path_prefix: form.rewritePrefix.trim() } : null,
     pathRewrites: form.pathRewrites

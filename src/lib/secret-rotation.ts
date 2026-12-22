@@ -8,6 +8,7 @@ import {
   backupDestinations,
   caCertificates,
   certificates,
+  configVariables,
   fleetPullReplicas,
   instances,
   ldapDirectories,
@@ -198,6 +199,14 @@ export async function reencryptStoredSecrets(): Promise<SecretRotationResult> {
     await appDb.select({ id: caCertificates.id, privateKeyPem: caCertificates.privateKeyPem }).from(caCertificates),
     ["privateKeyPem"],
     (id, updates) => appDb.update(caCertificates).set(updates).where(eq(caCertificates.id, id)),
+    counts
+  );
+
+  await rotateColumns(
+    "config variable",
+    await appDb.select({ id: configVariables.id, secretValue: configVariables.secretValue }).from(configVariables),
+    ["secretValue"],
+    (id, updates) => appDb.update(configVariables).set(updates).where(eq(configVariables.id, id)),
     counts
   );
 

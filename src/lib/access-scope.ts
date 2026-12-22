@@ -43,6 +43,7 @@ import {
   forwardAuthDial,
   parseUpstreamTarget,
 } from "./caddy-utils";
+import { hasSecretReferences } from "./config-variables-resolve";
 import { getProxyHost, type MtlsConfig, type ProxyHost, type ProxyHostInput, type WafHostConfig } from "./models/proxy-hosts";
 import { getL4ProxyHost, type L4ProxyHost, type L4ProxyHostInput } from "./models/l4-proxy-hosts";
 
@@ -335,10 +336,61 @@ function wafDirectives(waf: WafHostConfig | null | undefined): string {
   return typeof directives === "string" ? directives.replace(/\r\n/g, "\n").trim() : directives === undefined || directives === null ? "" : "\u0000";
 }
 
+function sameStringList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((value, index) => value === b[index]);
+}
+
+function secretHeaderEntries(headers: ProxyHostInput["headers"], scope: string): string[] {
+  if (!headers || typeof headers !== "object") return [];
+  const entries: string[] = [];
+  for (const direction of ["request", "response"] as const) {
+    const set = headers[direction]?.set;
+    if (!set || typeof set !== "object") continue;
+    for (const [name, value] of Object.entries(set)) {
+      if (typeof value === "string" && hasSecretReferences(value)) {
+        entries.push(`${scope}\u0000${direction}\u0000${name.trim().toLowerCase()}\u0000${value.trim()}`);
+      }
+    }
+  }
+  return entries.sort();
+}
+
+function hostSecretHeaderEntries(host: ProxyHost | null): string[] {
+  if (!host) return [];
+  const entries = [...secretHeaderEntries(host.headers, "host")];
+  for (const rule of host.locationRules ?? []) {
+    entries.push(...secretHeaderEntries(rule.headers, `route:${rule.path.trim()}`));
+  }
+  return entries.sort();
+}
+
+function inputSecretHeaderEntries(input: Partial<ProxyHostInput>, existing: ProxyHost | null): string[] {
+  const hostHeaders = input.headers !== undefined ? input.headers : existing?.headers;
+  const entries = [...secretHeaderEntries(hostHeaders, "host")];
+  const rules = input.locationRules !== undefined ? (input.locationRules ?? []) : (existing?.locationRules ?? []);
+  for (const rule of rules) {
+    if (!rule || typeof rule !== "object") continue;
+    const path = typeof rule.path === "string" ? rule.path.trim() : "";
+    entries.push(...secretHeaderEntries(rule.headers, `route:${path}`));
+  }
+  return entries.sort();
+}
+
+function hostUsesSecrets(host: ProxyHost | null): boolean {
+  if (!host) return false;
+  return Boolean(
+    host.customReverseProxyJson?.trim() ||
+    host.customPreHandlersJson?.trim() ||
+    hostSecretHeaderEntries(host).length > 0
+  );
+}
+
 /**
  * Checks a proxy host write by a non-administrator: no raw Caddy JSON, no
- * upstream on the admin API port, no new destination for a host that carries
- * custom Caddy JSON (addsDestination), WAF rule text only with waf:write, and only references
+ * secret references in headers, no upstream on the admin API port, no new
+ * destination for a host that carries custom Caddy JSON or secret headers
+ * (addsDestination), WAF rule text only with waf:write, and only references
  * the caller can read (or that the host already has). `existing` is null
  * when creating.
  */
@@ -354,18 +406,20 @@ export async function assertProxyHostWriteAllowed(
   ) {
     throw new ScopeError("Only administrators can set custom Caddy JSON on a proxy host");
   }
-  assertNoAdminApiDials(input, existing);
-  // Custom Caddy JSON can hold what only Caddy can read ({env.…} and {file.…}
-  // placeholders in request headers, a client certificate for the upstream):
-  // whoever chooses where the requests go receives it.
   if (
-    existing &&
-    (existing.customReverseProxyJson?.trim() || existing.customPreHandlersJson?.trim()) &&
-    addsDestination(input, existing)
+    (input.headers !== undefined || input.locationRules !== undefined) &&
+    !sameStringList(inputSecretHeaderEntries(input, existing), hostSecretHeaderEntries(existing))
   ) {
+    throw new ScopeError("Only administrators can reference secrets in proxy host headers");
+  }
+  assertNoAdminApiDials(input, existing);
+  // Custom Caddy JSON or secret headers can hold credentials ({env.…},
+  // {file.…}, {{secret.…}}, a client certificate for the upstream): whoever
+  // chooses where the requests go receives them.
+  if (existing && hostUsesSecrets(existing) && addsDestination(input, existing)) {
     throw new ScopeError(
       "Only administrators can add a destination (an upstream, a location rule's upstream, the Authentik outpost " +
-        "or the forward-auth server) to a proxy host with custom Caddy JSON"
+        "or the forward-auth server) to a proxy host with custom Caddy JSON or secret references"
     );
   }
   // WAF rules written as text are WAF configuration: they can switch the engine,

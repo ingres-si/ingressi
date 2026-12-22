@@ -322,6 +322,7 @@ describe('deleteUser with foreign keys off', () => {
       'audit_events.userId set null',
       'ca_certificates.createdBy set null',
       'certificates.createdBy set null',
+      'config_variables.createdBy set null',
       'custom_roles.createdBy set null',
       'forward_auth_access.userId cascade',
       'forward_auth_sessions.userId cascade',

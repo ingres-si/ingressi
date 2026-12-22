@@ -19,6 +19,7 @@ import {
   normalizeListSettings,
   normalizeRuleValue,
 } from "./access-list-rules";
+import { CONFIG_VARIABLE_NAME_RE, MAX_VARIABLE_DESCRIPTION_LENGTH, MAX_VARIABLE_VALUE_BYTES } from "./config-variables-resolve";
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
@@ -203,6 +204,50 @@ function isWafRuleExclusion(value: unknown): value is NonNullable<SyncPayload["d
   );
 }
 
+function isConfigVariable(value: unknown): value is NonNullable<SyncPayload["data"]["configVariables"]>[number] {
+  if (!isRecord(value)) return false;
+  return (
+    isNumber(value.id) &&
+    isString(value.name) &&
+    isBoolean(value.isSecret) &&
+    isNullableString(value.value) &&
+    isNullableString(value.secretValue) &&
+    isNullableString(value.description) &&
+    isNullableNumber(value.createdBy) &&
+    isString(value.createdAt) &&
+    isString(value.updatedAt)
+  );
+}
+
+function validateConfigVariableContent(variable: Record<string, unknown>): string | null {
+  if (!isString(variable.name) || !CONFIG_VARIABLE_NAME_RE.test(variable.name)) {
+    return `Config variable ${variable.id} has an invalid name`;
+  }
+  if (isString(variable.description) && variable.description.length > MAX_VARIABLE_DESCRIPTION_LENGTH) {
+    return `Config variable ${variable.id} description is too long`;
+  }
+  if (variable.isSecret) {
+    if (variable.value !== null) {
+      return `Config variable ${variable.id} secret must not carry a plain value`;
+    }
+    if (isString(variable.secretValue)) {
+      if (variable.secretValue.includes("\u0000") || Buffer.byteLength(variable.secretValue, "utf8") > MAX_VARIABLE_VALUE_BYTES * 2) {
+        return `Config variable ${variable.id} secret value is invalid`;
+      }
+    }
+  } else {
+    if (variable.secretValue !== null) {
+      return `Config variable ${variable.id} plain variable must not carry a secret value`;
+    }
+    if (isString(variable.value)) {
+      if (variable.value.includes("\u0000") || Buffer.byteLength(variable.value, "utf8") > MAX_VARIABLE_VALUE_BYTES) {
+        return `Config variable ${variable.id} value is invalid`;
+      }
+    }
+  }
+  return null;
+}
+
 function isProxyHost(value: unknown): value is SyncPayload["data"]["proxyHosts"][number] {
   if (!isRecord(value)) return false;
   return (
@@ -381,6 +426,11 @@ export function isValidSyncPayload(payload: unknown): payload is SyncPayload {
     return false;
   }
 
+  // configVariables is optional for backward compatibility with older master instances
+  if (d.configVariables !== undefined && !validateArray(d.configVariables, isConfigVariable)) {
+    return false;
+  }
+
   return (
     validateArray(d.certificates, isCertificate) &&
     validateArray(d.caCertificates, isCaCertificate) &&
@@ -415,6 +465,10 @@ export function syncPayloadValidationError(payload: unknown): string | null {
     const error = validateL4ProxyHostContent(host as unknown as Record<string, unknown>);
     if (error) return error;
   }
+  for (const variable of payload.data.configVariables ?? []) {
+    const error = validateConfigVariableContent(variable as unknown as Record<string, unknown>);
+    if (error) return error;
+  }
   // API monetization on replicas: its hosts get the same checks as the others.
   const replica = isRecord(payload.settings) ? (payload.settings as Record<string, unknown>).monetization_replica : null;
   const replicaError = replicaSectionError(replica ?? null, {
@@ -431,7 +485,7 @@ export function syncPayloadValidationError(payload: unknown): string | null {
   return null;
 }
 
-/** The payload with the parts older masters leave out filled in (l4ProxyHosts, wafRuleExclusions, accessListRules). */
+/** The payload with the parts older masters leave out filled in (l4ProxyHosts, wafRuleExclusions, accessListRules, configVariables). */
 export function normalizeSyncPayload(payload: SyncPayload): SyncPayload {
   return {
     ...payload,
@@ -440,6 +494,7 @@ export function normalizeSyncPayload(payload: SyncPayload): SyncPayload {
       l4ProxyHosts: payload.data.l4ProxyHosts ?? [],
       wafRuleExclusions: payload.data.wafRuleExclusions ?? [],
       accessListRules: payload.data.accessListRules ?? [],
+      configVariables: payload.data.configVariables ?? [],
     },
   };
 }

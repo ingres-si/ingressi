@@ -840,6 +840,128 @@ const spec = {
     // ── Access Lists ────────────────────────────────────────────────
     ...ACCESS_LISTS_OPENAPI_PATHS,
 
+    // ── Variables and Secrets ───────────────────────────────────────
+    "/api/v1/variables": {
+      get: {
+        tags: ["Settings"],
+        summary: "List variables and secrets",
+        description: "Lists all configuration variables and secrets referenced as `{{var.NAME}}` or `{{secret.NAME}}`. Secret values are never returned (`value` is always `null` for secrets).",
+        operationId: "listConfigVariables",
+        responses: {
+          "200": {
+            description: "Array of variables and secrets",
+            content: {
+              "application/json": {
+                schema: { type: "array", items: { $ref: "#/components/schemas/ConfigVariable" } },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+        },
+      },
+      post: {
+        tags: ["Settings"],
+        summary: "Create a variable or secret",
+        description: "Creates a plain variable (`settings:write`) or an encrypted secret (administrators only).",
+        operationId: "createConfigVariable",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ConfigVariableInput" },
+            },
+          },
+        },
+        responses: {
+          "201": {
+            description: "Created variable or secret (value is redacted for secrets)",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ConfigVariable" },
+              },
+            },
+          },
+          "400": { $ref: "#/components/responses/BadRequest" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "409": { description: "Variable name already exists" },
+        },
+      },
+    },
+    "/api/v1/variables/{id}": {
+      get: {
+        tags: ["Settings"],
+        summary: "Get a variable or secret by ID",
+        operationId: "getConfigVariable",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        responses: {
+          "200": {
+            description: "Variable or secret metadata (secret values are always null)",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ConfigVariable" },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+        },
+      },
+      put: {
+        tags: ["Settings"],
+        summary: "Update or rotate a variable or secret",
+        description: "Updates a variable or rotates a secret. For secrets, omitting `value` (or passing empty string/null) preserves the stored ciphertext. Changes to referenced variables apply immediately to Caddy.",
+        operationId: "updateConfigVariable",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ConfigVariableUpdateInput" },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Updated variable or secret",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ConfigVariable" },
+              },
+            },
+          },
+          "400": { $ref: "#/components/responses/BadRequest" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "409": { description: "Name conflict or variable is still referenced" },
+        },
+      },
+      delete: {
+        tags: ["Settings"],
+        summary: "Delete a variable or secret",
+        description: "Refuses with 409 if any proxy host references the variable or secret.",
+        operationId: "deleteConfigVariable",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        responses: {
+          "200": {
+            description: "Deleted",
+            content: {
+              "application/json": {
+                schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "409": { description: "Variable or secret is referenced by proxy hosts" },
+        },
+      },
+    },
+
     // ── Settings ────────────────────────────────────────────────────
     "/api/v1/settings/{group}": {
       get: {
@@ -3642,15 +3764,76 @@ const spec = {
         },
         required: ["path_prefix"],
       },
+      HeaderOperations: {
+        type: "object",
+        description: "HTTP headers to set or remove in one direction",
+        properties: {
+          set: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            example: { "X-Custom-Header": "value" },
+          },
+          remove: {
+            type: "array",
+            items: { type: "string" },
+            example: ["X-Powered-By"],
+          },
+        },
+      },
+      ProxyHeaders: {
+        type: "object",
+        description: "Request and response header mutations for a proxy host or path route. Request headers may reference `{{var.NAME}}` and (for admins) `{{secret.NAME}}`; response headers may reference `{{var.NAME}}` only.",
+        properties: {
+          request: { $ref: "#/components/schemas/HeaderOperations" },
+          response: { $ref: "#/components/schemas/HeaderOperations" },
+        },
+      },
+      ConfigVariable: {
+        type: "object",
+        description: "Configuration variable or write-only secret referenced as `{{var.NAME}}` or `{{secret.NAME}}`",
+        properties: {
+          id: { type: "integer" },
+          name: { type: "string", example: "API_TOKEN" },
+          isSecret: { type: "boolean" },
+          value: { type: ["string", "null"], description: "Plaintext value for variables; always null for secrets" },
+          hasValue: { type: "boolean" },
+          description: { type: ["string", "null"] },
+          usageCount: { type: "integer", description: "Number of proxy hosts referencing this entry" },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+        required: ["id", "name", "isSecret", "value", "hasValue", "usageCount", "createdAt", "updatedAt"],
+      },
+      ConfigVariableInput: {
+        type: "object",
+        properties: {
+          name: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$", example: "UPSTREAM_API_KEY" },
+          isSecret: { type: "boolean", default: false },
+          value: { type: "string" },
+          description: { type: ["string", "null"], maxLength: 500 },
+        },
+        required: ["name", "value"],
+      },
+      ConfigVariableUpdateInput: {
+        type: "object",
+        properties: {
+          name: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" },
+          value: { type: ["string", "null"], description: "For secrets, omit or pass empty/null to keep the current secret" },
+          description: { type: ["string", "null"], maxLength: 500 },
+        },
+      },
       LocationRule: {
         type: "object",
-        description: "Route a path pattern to specific upstream servers (like nginx location blocks)",
+        description: "Route a path pattern to specific upstream servers or the host's main upstreams, with optional prefix stripping and per-path headers",
         properties: {
           path: { type: "string", example: "/ws/*", description: "Caddy path pattern to match" },
-          upstreams: { type: "array", items: { type: "string" }, example: ["ws-backend:8080", "ws-backend2:8080"], description: "Upstream servers for this path" },
+          inheritUpstreams: { type: "boolean", default: false, description: "When true, route to the host's main upstreams instead of separate upstreams" },
+          upstreams: { type: "array", items: { type: "string" }, example: ["ws-backend:8080", "ws-backend2:8080"], description: "Upstream servers for this path (empty when inheritUpstreams is true)" },
           loadBalancer: { oneOf: [{ $ref: "#/components/schemas/LoadBalancerConfig" }, { type: "null" }], description: "Optional per-rule load balancing and health checks for this path's upstreams" },
+          stripPrefix: { type: ["string", "null"], example: "/api", description: "Optional path prefix stripped before proxying (evaluated after WAF, access lists, and auth)" },
+          headers: { oneOf: [{ $ref: "#/components/schemas/ProxyHeaders" }, { type: "null" }], description: "Optional per-path request/response headers (merged on top of host headers)" },
         },
-        required: ["path", "upstreams"],
+        required: ["path"],
       },
       PathAllowRule: {
         type: "object",
@@ -3736,6 +3919,7 @@ const spec = {
           },
           pathRewrites: { type: "array", items: { $ref: "#/components/schemas/PathRewriteRule" }, description: "Internal URI rewrites applied before proxying" },
           rateLimit: { oneOf: [{ $ref: "#/components/schemas/ProxyHostRateLimit" }, { type: "null" }], description: "Per-host rate limiting; null inherits the global defaults" },
+          headers: { oneOf: [{ $ref: "#/components/schemas/ProxyHeaders" }, { type: "null" }], description: "Host-level request and response header rules" },
           tags: { $ref: "#/components/schemas/HostTags" },
         },
         required: ["id", "name", "domains", "upstreams", "enabled", "createdAt", "updatedAt"],
@@ -3786,6 +3970,10 @@ const spec = {
           rateLimit: {
             oneOf: [{ $ref: "#/components/schemas/ProxyHostRateLimit" }, { type: "null" }],
             description: "Per-host rate limiting; replaces the stored value, null removes it. Validated strictly (400 on an unknown field or a value out of range)",
+          },
+          headers: {
+            oneOf: [{ $ref: "#/components/schemas/ProxyHeaders" }, { type: "null" }],
+            description: "Host-level request and response header rules; null removes them",
           },
           tags: { $ref: "#/components/schemas/HostTagsInput" },
         },

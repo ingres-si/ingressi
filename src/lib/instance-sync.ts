@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { eq, getTableColumns, type Column } from "drizzle-orm";
 import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { appDb, nowIso } from "./db";
-import { accessListEntries, accessListRules, accessLists, caCertificates, certificates, instances, issuedClientCertificates, l4ProxyHosts, monetizationHosts, proxyHosts, settings as settingsTable, wafRuleExclusions } from "./db/schema";
+import { accessListEntries, accessListRules, accessLists, caCertificates, certificates, configVariables, instances, issuedClientCertificates, l4ProxyHosts, monetizationHosts, proxyHosts, settings as settingsTable, wafRuleExclusions } from "./db/schema";
 import { encryptCloudflareSettingToken, getSetting, setSetting } from "./settings";
 import { instanceBaseUrlValidationError, recordInstanceSyncResult, updateInstance } from "./models/instances";
 import { decryptSecret, encryptSecret, isEncryptedSecret, reencryptSecret } from "./secret";
@@ -154,6 +154,8 @@ export type SyncPayload = {
      * meta still apply.
      */
     wafRuleExclusions?: Array<typeof wafRuleExclusions.$inferSelect>;
+    /** Optional — not present in payloads from older master instances. */
+    configVariables?: Array<typeof configVariables.$inferSelect>;
   };
 };
 
@@ -582,6 +584,16 @@ function mapSyncSecrets(
           ? transform(certificate.privateKeyPem, ["data", "certificates", certificate.id, "privateKeyPem"])
           : certificate.privateKeyPem,
       })),
+      ...(payload.data.configVariables !== undefined
+        ? {
+            configVariables: payload.data.configVariables.map((variable) => ({
+              ...variable,
+              secretValue: variable.secretValue
+                ? transform(variable.secretValue, ["data", "configVariables", variable.id, "secretValue"])
+                : variable.secretValue,
+            })),
+          }
+        : {}),
     },
   };
 }
@@ -648,7 +660,22 @@ function legacySyncPayload(payload: SyncPayload): SyncPayload {
       ),
     ])
   ) as SyncSettings;
-  const legacy: SyncPayload = { ...payload, settings };
+  const legacy: SyncPayload = {
+    ...payload,
+    settings,
+    data: {
+      ...payload.data,
+      // Older slaves do not know configVariables; never send plaintext secret values.
+      ...(payload.data.configVariables !== undefined
+        ? {
+            configVariables: payload.data.configVariables.map((variable) => ({
+              ...variable,
+              secretValue: variable.isSecret && variable.secretValue ? encryptSecret(variable.secretValue) : null,
+            })),
+          }
+        : {}),
+    },
+  };
   delete legacy.settings_secret_paths;
   return legacy;
 }
@@ -701,6 +728,7 @@ type SyncSource = {
   proxyHosts: Array<typeof proxyHosts.$inferSelect>;
   l4ProxyHosts: Array<typeof l4ProxyHosts.$inferSelect>;
   wafRuleExclusions: Array<typeof wafRuleExclusions.$inferSelect>;
+  configVariables: Array<typeof configVariables.$inferSelect>;
 };
 
 /** The settings groups a payload carries, in the order they are sent. */
@@ -733,7 +761,7 @@ const SYNC_SETTING_ORDER = [
 const LIVE_SYNC_SETTINGS = ["white_label"] as const;
 
 async function readLiveSyncSource(): Promise<SyncSource> {
-  const [certRows, caCertRows, issuedClientCertRows, accessListRows, accessEntryRows, accessRuleRows, proxyRows, l4Rows, wafExclusionRows] = await Promise.all([
+  const [certRows, caCertRows, issuedClientCertRows, accessListRows, accessEntryRows, accessRuleRows, proxyRows, l4Rows, wafExclusionRows, configVariableRows] = await Promise.all([
     appDb.select().from(certificates).orderBy(certificates.id),
     appDb.select().from(caCertificates).orderBy(caCertificates.id),
     appDb.select().from(issuedClientCertificates).orderBy(issuedClientCertificates.id),
@@ -743,6 +771,7 @@ async function readLiveSyncSource(): Promise<SyncSource> {
     appDb.select().from(proxyHosts).orderBy(proxyHosts.id),
     appDb.select().from(l4ProxyHosts).orderBy(l4ProxyHosts.id),
     appDb.select().from(wafRuleExclusions).orderBy(wafRuleExclusions.id),
+    appDb.select().from(configVariables).orderBy(configVariables.id),
   ]);
 
   const settings = {
@@ -777,6 +806,7 @@ async function readLiveSyncSource(): Promise<SyncSource> {
     proxyHosts: proxyRows,
     l4ProxyHosts: l4Rows,
     wafRuleExclusions: wafExclusionRows,
+    configVariables: configVariableRows,
   };
 }
 
@@ -812,6 +842,7 @@ async function syncSourceFromContent(content: ConfigContent): Promise<SyncSource
     proxyHosts: rows(proxyHosts, content.tables.proxyHosts),
     l4ProxyHosts: rows(l4ProxyHosts, content.tables.l4ProxyHosts),
     wafRuleExclusions: rows(wafRuleExclusions, content.tables.wafRuleExclusions),
+    configVariables: rows(configVariables, content.tables.configVariables),
   };
 }
 
@@ -887,6 +918,15 @@ async function buildSyncPayloadFromSource(source: SyncSource): Promise<SyncPaylo
     .filter((row) => row.proxyHostId === null || syncedHostIds.has(row.proxyHostId))
     .map((row) => ({ ...row, createdBy: null }));
 
+  const sanitizedConfigVariables = source.configVariables.map((row) => ({
+    ...row,
+    value: row.isSecret ? null : row.value,
+    secretValue: row.isSecret && row.secretValue
+      ? decryptSecret(row.secretValue, `instance sync config variable "${row.name}"`)
+      : null,
+    createdBy: null,
+  }));
+
   return {
     generated_at: nowIso(),
     settings,
@@ -901,6 +941,7 @@ async function buildSyncPayloadFromSource(source: SyncSource): Promise<SyncPaylo
       proxyHosts: sanitizedProxyHosts,
       l4ProxyHosts: sanitizedL4ProxyHosts,
       wafRuleExclusions: sanitizedWafExclusions,
+      configVariables: sanitizedConfigVariables,
     }
   };
 }
@@ -1668,6 +1709,7 @@ export async function applySyncPayload(received: SyncPayload): Promise<AppliedSy
         .values({ key: `${SYNCED_PREFIX}${key}`, value: serialized, updatedAt: settingsUpdatedAt })
         .onConflictDoUpdate({ target: settingsTable.key, set: { value: serialized, updatedAt: settingsUpdatedAt } });
     }
+    await tx.delete(configVariables);
     await tx.delete(wafRuleExclusions);
     await tx.delete(l4ProxyHosts);
     await tx.delete(proxyHosts);
@@ -1728,9 +1770,21 @@ export async function applySyncPayload(received: SyncPayload): Promise<AppliedSy
         (replicaSection.wafRuleExclusions as Array<typeof wafRuleExclusions.$inferInsert>).map((row) => ({ ...row, createdBy: null }))
       );
     }
+    if (payload.data.configVariables && payload.data.configVariables.length > 0) {
+      await tx.insert(configVariables).values(
+        payload.data.configVariables.map((variable) => ({
+          ...variable,
+          value: variable.isSecret ? null : variable.value,
+          secretValue: variable.isSecret && variable.secretValue
+            ? encryptSecret(variable.secretValue)
+            : null,
+          createdBy: null,
+        }))
+      );
+    }
     // The rows keep the master's ids: on PostgreSQL this database's
     // identities move past them, for rows created here later.
-    for (const table of [certificates, caCertificates, issuedClientCertificates, accessLists, accessListEntries, accessListRules, proxyHosts, l4ProxyHosts, wafRuleExclusions]) {
+    for (const table of [certificates, caCertificates, issuedClientCertificates, accessLists, accessListEntries, accessListRules, proxyHosts, l4ProxyHosts, wafRuleExclusions, configVariables]) {
       await resyncIdentity(table, tx);
     }
   });

@@ -2413,3 +2413,28 @@ export const monetizationX402Payments = sqliteTable(
     payerIdx: index("monetization_x402_payments_payer_idx").on(table.payer)
   })
 );
+
+/**
+ * Reusable variables and secrets referenced as {{var.NAME}} or {{secret.NAME}}
+ * in raw Caddy JSON and request headers (issue #429). Plain variables store
+ * their value in `value`; secrets store AES-256-GCM ciphertext (`enc:v1:...`)
+ * in `secretValue` so configuration exports seal only secrets and diffs keep
+ * plain variables readable while masking secrets.
+ */
+export const configVariables = sqliteTable(
+  "config_variables",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    name: text("name").notNull(),
+    isSecret: integer("isSecret", { mode: "boolean" }).notNull().default(false),
+    value: text("value"),
+    secretValue: text("secretValue"),
+    description: text("description"),
+    createdBy: integer("createdBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: text("createdAt").notNull(),
+    updatedAt: text("updatedAt").notNull()
+  },
+  (table) => ({
+    nameUnique: uniqueIndex("config_variables_name_unique").on(table.name)
+  })
+);

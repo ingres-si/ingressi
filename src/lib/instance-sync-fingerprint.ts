@@ -61,6 +61,7 @@ export const SYNC_FINGERPRINT_TABLES = [
   "proxyHosts",
   "l4ProxyHosts",
   "wafRuleExclusions",
+  "configVariables",
 ] as const;
 
 /**
@@ -68,7 +69,7 @@ export const SYNC_FINGERPRINT_TABLES = [
  * settings groups, they enter the canonical content only when they hold rows,
  * so a master and an older slave agree until the table is used.
  */
-const OPTIONAL_FINGERPRINT_TABLES: ReadonlySet<string> = new Set(["wafRuleExclusions", "accessListRules"]);
+const OPTIONAL_FINGERPRINT_TABLES: ReadonlySet<string> = new Set(["wafRuleExclusions", "accessListRules", "configVariables"]);
 
 /** Columns that change without changing what is served. */
 const VOLATILE_COLUMNS: ReadonlySet<string> = new Set(["createdAt", "updatedAt"]);
