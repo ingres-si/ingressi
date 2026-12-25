@@ -2,6 +2,15 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
+## Upgrading to v2.14.0
+
+- **Path-based routing parity and host headers (#430).** Proxy hosts and per-path location rules support first-class request and response headers, path prefix stripping and inheriting the host's upstream. See [proxy-host-editor.md](proxy-host-editor.md).
+- **Variables and secrets store (#429).** Reusable plaintext variables (`{{var.NAME}}`) and AES-256-GCM encrypted secrets (`{{secret.NAME}}`) live under **Settings → Variables** (`/settings/variables`, REST: `/api/v1/variables`) and expand inside request headers and custom Caddy JSON. Secrets are administrator-only and cannot be placed in response headers.
+- **Configurable log redaction and WAF audit log hardening (#435).** `access.log`, `waf-audit.log` and `waf-rules.log` redact common token headers (`Private-Token`, `Job-Token`, `Runner-Token`, `X-Api-Key`, `X-Csrf-Token`, `X-Xsrf-Token`) and query parameters (`token`, `access_token`, `private_token`, `api_key`, `password`) by default, editable under **Analytics → Settings → Access log** (REST: `redacted_headers` and `redacted_query_params` in `/api/v1/settings/logging`; pass `[]` to redact only built-in credential and payment headers). `waf-audit.log` omits response headers (`SecAuditLogParts ABHZ`) and is created with mode `0640` (pre-existing files have world permissions removed on Caddy startup), matching the other logs; custom setups without `CADDY_GID` on `web` need it to read `waf-audit.log`. Deployments with WAF enabled must update `ingressi-caddy` alongside `ingressi-web` so Caddy has the `waf_audit_redaction` and `waf_rules_redacted` modules. See [settings.md](settings.md) and [waf.md](waf.md).
+- **Overview.** An empty **Needs attention** card now shows only its title row.
+- **Dependency updates.** `@xmldom/xmldom` (#428), and the production (#433) and development (#431) dependency groups.
+- Database migration `0068` adds the `config_variables` table (SQLite and PostgreSQL); it runs on start.
+
 ## Upgrading to v2.13.0
 
 - **The bundled PostgreSQL is now PostgreSQL 19.** This only matters if you run `docker-compose.postgres.yml` and update it from this repository. A PostgreSQL 17 volume does not start under PostgreSQL 19: the `postgres` container exits and the stack waits for it. Your data stays untouched. Before you update the file, dump the database. Then recreate `postgres` on a fresh volume and restore the dump before you start `web`. See [postgresql.md](postgresql.md#upgrades). If you keep your current `docker-compose.postgres.yml`, nothing changes. Your own PostgreSQL server needs nothing.
