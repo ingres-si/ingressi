@@ -33,9 +33,9 @@ Caddy Proxy Manager is now Ingressi. The old header, cookie and database names k
 
 ## Features
 
-- **Proxy hosts:** reverse proxies with custom headers, several upstreams, load balancing (8 policies), active and passive health checks, retries, path-based routes, redirects and rewrites
+- **Proxy hosts:** reverse proxies with host and per-path request/response headers, reusable variables and secrets, several upstreams, load balancing (8 policies), active and passive health checks, retries, path-based routes, redirects and rewrites (including prefix stripping)
 - **L4 proxy hosts:** TCP/UDP stream proxying with TLS SNI matching, proxy protocol (v1/v2), load balancing, health checks and geo blocking; a sidecar manages the Docker Compose ports
-- **Certificates:** automatic HTTPS through ACME (Let's Encrypt, ZeroSSL), DNS-01 with 22 DNS providers, imported certificates, and an optional built-in CA for client certificates (mTLS) with role-based path rules
+- **Certificates:** automatic HTTPS through ACME (Let's Encrypt, ZeroSSL), DNS-01 with 24 DNS providers, imported certificates, and an optional built-in CA for client certificates (mTLS) with role-based path rules
 - **Visibility:** traffic analytics in ClickHouse, security events and an audit log of every change
 - **Optional protections, per host** (off until an administrator turns them on): a web application firewall (Coraza with the OWASP Core Rule Set, per-host modes, rule exclusions and custom SecLang rules), access lists (address, country, continent and AS number rules, and basic auth), geo blocking and rate limiting
 - **Users and sign-in:** dashboard accounts and groups, OAuth2/OIDC sign-in to the dashboard, multi-factor authentication and passkeys, and an optional sign-in portal in front of proxied apps, which reuses dashboard sign-ins from your identity provider and passes the user's identity to the app in headers (or Authentik and other forward-auth servers instead)

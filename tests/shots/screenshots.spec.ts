@@ -88,12 +88,11 @@ async function hostId(page: Page, name: string): Promise<number> {
 }
 
 test('overview', async ({ page }) => {
-  // The traffic signals behind "Needs attention" are cached for 30 seconds: wait until the API has
-  // them, so a slow first query on a busy machine cannot leave them out of the page.
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const response = await page.request.get('/api/v1/overview/attention', { timeout: 60_000 }).catch(() => null);
+  // Needs attention combines alerts and certificate checks; wait briefly until items are populated.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const response = await page.request.get('/api/v1/overview/attention', { timeout: 30_000 }).catch(() => null);
     const body = response?.ok() ? await response.json() : null;
-    if (body?.items?.some((item: { source?: string }) => item.source === 'traffic')) break;
+    if (Array.isArray(body?.items) && body.items.length > 0) break;
     await page.waitForTimeout(5000);
   }
   await page.goto('/');
@@ -105,7 +104,7 @@ test('overview', async ({ page }) => {
 
 test('analytics', async ({ page }) => {
   await page.goto('/analytics?range=7d');
-  await expect(page.getByRole('heading', { name: 'Traffic analytics', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Analytics', level: 1 })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Ask about your traffic' })).toBeVisible();
   await expect(page.getByText('shop.example.com').first()).toBeVisible({ timeout: 30_000 });
   await capture(page, 'analytics');
@@ -133,19 +132,28 @@ test('security events', async ({ page }) => {
 
 test('host editor', async ({ page }) => {
   const id = await hostId(page, 'Shop');
-  await page.goto(`/proxy-hosts/${id}/edit`);
+  await page.goto(`/proxy-hosts/${id}#routing`);
+  const tabs = page.getByRole('navigation', { name: 'Host sections' });
+  await expect(tabs).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#domains')).toBeVisible();
+  // Make a temporary unsaved edit so the review/save bar appears at the bottom, then scroll back to the top.
+  const preserveHost = page.locator('#f-preserve-host');
+  await preserveHost.click();
   await expect(page.getByTestId('host-editor-bar')).toBeVisible();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
   await capture(page, 'host-editor');
+  await page.getByTestId('host-editor-bar').getByRole('button', { name: 'Discard' }).click();
+  await expect(page.getByTestId('host-editor-bar')).toHaveCount(0);
   for (const section of ['Security', 'Access']) {
-    const link = page.getByRole('navigation', { name: 'Host settings' }).getByRole('link', { name: new RegExp(`^${section}`) });
-    if (await link.isVisible().catch(() => false)) {
-      await link.click();
+    const tab = tabs.getByRole('tab', { name: new RegExp(`^${section}`) });
+    if (await tab.isVisible().catch(() => false)) {
+      await tab.click();
       await page.waitForTimeout(1500);
       if (section === 'Security') await capture(page, 'host-editor-security');
       else await page.screenshot({ path: resolve(REVIEW, `host-editor-${section.toLowerCase()}.png`), animations: 'disabled' });
     }
   }
-  await page.goto(`/proxy-hosts/${id}`);
+  await tabs.getByRole('tab', { name: /^Overview/ }).click();
   await page.waitForTimeout(3000);
   await capture(page, 'host-detail');
 });
