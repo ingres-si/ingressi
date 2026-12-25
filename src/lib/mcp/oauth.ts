@@ -26,9 +26,9 @@ import { config } from "../config";
 import { mcpOAuthClients, mcpOAuthCodes, mcpOAuthConsents, mcpOAuthTokens, users } from "../db/schema";
 import { logAuditEvent } from "../audit";
 import { first } from "../db/ops";
-import { isPermission } from "../permissions";
+import { getUserById } from "../models/user";
 import { mcpResourceUrl } from "./config";
-import { parseScopeString, scopeString } from "./scopes";
+import { isSupportedScope, parseScopeString, scopeString } from "./scopes";
 
 export const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 export const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
@@ -278,7 +278,7 @@ export async function registerClient(input: ClientRegistrationInput): Promise<Re
 
   if (input.scope !== undefined && input.scope !== null) {
     const scopes = typeof input.scope === "string" ? parseScopeString(input.scope) : null;
-    if (!scopes || scopes.some((scope) => !(scope.startsWith("mcp.") || isPermission(scope)))) {
+    if (!scopes || scopes.some((scope) => !isSupportedScope(scope))) {
       throw new OAuthError("invalid_client_metadata", "scope names an unknown scope");
     }
   }
@@ -413,6 +413,7 @@ export type AuthorizationCodeInput = {
 
 export async function createAuthorizationCode(input: AuthorizationCodeInput): Promise<string> {
   const code = randomToken("mcp_ac_", 32);
+  const familyId = randomBytes(16).toString("hex");
   const now = new Date();
   await appDb.insert(mcpOAuthCodes).values({
     codeHash: hashStoredSecret(code),
@@ -422,6 +423,7 @@ export async function createAuthorizationCode(input: AuthorizationCodeInput): Pr
     codeChallenge: input.codeChallenge,
     scopes: scopeString(input.scopes),
     resource: input.resource,
+    familyId,
     createdAt: now.toISOString(),
     expiresAt: isoAfter(AUTHORIZATION_CODE_TTL_SECONDS, now),
     consumedAt: null,
@@ -449,12 +451,14 @@ export type CodeExchangeResult = {
   userId: number;
   scopes: string[];
   resource: string;
+  familyId: string;
 };
 
 /**
  * Redeems an authorization code exactly once. Every binding is checked
  * before the code is consumed; the consume itself is a single conditional
- * UPDATE, so two parallel redemptions cannot both succeed.
+ * UPDATE, so two parallel redemptions cannot both succeed. Replaying a
+ * consumed code revokes the token family issued from it (OAuth 2.1).
  */
 export async function exchangeAuthorizationCode(input: CodeExchangeInput): Promise<CodeExchangeResult> {
   const row = await first(appDb
@@ -466,9 +470,14 @@ export async function exchangeAuthorizationCode(input: CodeExchangeInput): Promi
   if (row.clientId !== input.client.clientId) {
     throw new OAuthError("invalid_grant", "The authorization code belongs to another client");
   }
-  if (row.consumedAt) throw new OAuthError("invalid_grant", "The authorization code was already used");
+  if (row.consumedAt) {
+    await revokeFamily(row.familyId, "authorization code reuse");
+    throw new OAuthError("invalid_grant", "The authorization code was already used");
+  }
   if (!isFuture(row.expiresAt)) throw new OAuthError("invalid_grant", "The authorization code expired");
-  if (!redirectUriMatches(row.redirectUri, input.redirectUri)) {
+  // RFC 6749 §4.1.3 / OAuth 2.1: the token request's redirect_uri must match
+  // the authorization request's redirect_uri exactly (even for loopback ports).
+  if (row.redirectUri !== input.redirectUri) {
     throw new OAuthError("invalid_grant", "redirect_uri does not match the authorization request");
   }
   const scopes = parseScopeString(row.scopes) ?? [];
@@ -479,15 +488,22 @@ export async function exchangeAuthorizationCode(input: CodeExchangeInput): Promi
   if (!verifyPkce(input.codeVerifier, row.codeChallenge)) {
     throw new OAuthError("invalid_grant", "The PKCE code_verifier does not match the challenge");
   }
+  const user = await getUserById(row.userId);
+  if (!user || user.status !== "active") {
+    throw new OAuthError("invalid_grant", "The account is not active");
+  }
 
   const consumed = await appDb
     .update(mcpOAuthCodes)
     .set({ consumedAt: nowIso() })
     .where(and(eq(mcpOAuthCodes.id, row.id), isNull(mcpOAuthCodes.consumedAt)))
     .returning({ id: mcpOAuthCodes.id });
-  if (consumed.length !== 1) throw new OAuthError("invalid_grant", "The authorization code was already used");
+  if (consumed.length !== 1) {
+    await revokeFamily(row.familyId, "authorization code reuse");
+    throw new OAuthError("invalid_grant", "The authorization code was already used");
+  }
 
-  return { userId: row.userId, scopes, resource: row.resource };
+  return { userId: row.userId, scopes, resource: row.resource, familyId: row.familyId };
 }
 
 // ── Tokens ────────────────────────────────────────────────────────────
@@ -545,9 +561,14 @@ export async function issueTokensForGrant(input: {
   userId: number;
   scopes: readonly string[];
   resource: string;
+  familyId?: string;
 }): Promise<IssuedTokens> {
   const now = new Date();
-  return await insertTokenPair({ ...input, familyId: randomBytes(16).toString("hex"), now });
+  return await insertTokenPair({
+    ...input,
+    familyId: input.familyId ?? randomBytes(16).toString("hex"),
+    now,
+  });
 }
 
 export type RefreshInput = {
@@ -572,6 +593,10 @@ export async function rotateRefreshToken(input: RefreshInput): Promise<IssuedTok
     throw new OAuthError("invalid_grant", "The refresh token was already used; the grant was revoked");
   }
   if (!isFuture(row.refreshExpiresAt)) throw new OAuthError("invalid_grant", "The refresh token expired");
+  const user = await getUserById(row.userId);
+  if (!user || user.status !== "active") {
+    throw new OAuthError("invalid_grant", "The account is not active");
+  }
 
   const originalScopes = parseScopeString(row.scopes) ?? [];
   let scopes = originalScopes;
@@ -612,12 +637,17 @@ export async function rotateRefreshToken(input: RefreshInput): Promise<IssuedTok
   });
 }
 
-export async function revokeFamily(familyId: string, reason: string): Promise<void> {
+export async function revokeFamily(
+  familyId: string,
+  reason: string,
+  actorUserId: number | null = null
+): Promise<void> {
   await appDb
     .update(mcpOAuthTokens)
     .set({ revokedAt: nowIso() })
     .where(and(eq(mcpOAuthTokens.familyId, familyId), isNull(mcpOAuthTokens.revokedAt)));
   await logAuditEvent({
+    userId: actorUserId,
     action: "mcp_tokens_revoked",
     entityType: "mcp_token",
     entityId: null,
@@ -788,19 +818,19 @@ export async function listConnections(): Promise<McpConnection[]> {
   }));
 }
 
-export async function revokeConnection(id: number): Promise<boolean> {
+export async function revokeConnection(id: number, actorUserId: number | null = null): Promise<boolean> {
   const row = await first(appDb
     .select({ familyId: mcpOAuthTokens.familyId })
     .from(mcpOAuthTokens)
     .where(eq(mcpOAuthTokens.id, id))
     .limit(1));
   if (!row) return false;
-  await revokeFamily(row.familyId, "revoked by an administrator");
+  await revokeFamily(row.familyId, "revoked by an administrator", actorUserId);
   return true;
 }
 
 /** Revokes a client and everything issued through it. */
-export async function revokeClient(clientId: string): Promise<boolean> {
+export async function revokeClient(clientId: string, actorUserId: number | null = null): Promise<boolean> {
   const client = await getClient(clientId);
   if (!client) return false;
   const now = nowIso();
@@ -814,6 +844,7 @@ export async function revokeClient(clientId: string): Promise<boolean> {
     await tx.delete(mcpOAuthConsents).where(eq(mcpOAuthConsents.clientId, clientId));
   });
   await logAuditEvent({
+    userId: actorUserId,
     action: "mcp_client_revoked",
     entityType: "mcp_client",
     entityId: null,

@@ -564,7 +564,7 @@ const securityEventsTool: McpTool = {
     additionalProperties: false,
   },
   annotations: { title: "List security events", readOnlyHint: true, openWorldHint: false },
-  permission: "waf:read",
+  permission: "analytics:read",
   handler: async (args) => {
     const range = resolveRange({ range: stringArg(args, "range") });
     const kinds = parseEventKinds(Array.isArray(args.kinds) ? args.kinds.join(",") : args.kinds);
@@ -685,7 +685,6 @@ const createHostTool: McpTool = {
       sslForced: { type: "boolean", description: "Redirect HTTP to HTTPS (default true)." },
       hstsEnabled: { type: "boolean" },
       hstsSubdomains: { type: "boolean" },
-      allowWebsocket: { type: "boolean" },
       preserveHostHeader: { type: "boolean" },
       enabled: { type: "boolean" },
       tags: TAGS_SCHEMA,
@@ -742,7 +741,6 @@ const updateHostTool: McpTool = {
       sslForced: { type: "boolean" },
       hstsEnabled: { type: "boolean" },
       hstsSubdomains: { type: "boolean" },
-      allowWebsocket: { type: "boolean" },
       preserveHostHeader: { type: "boolean" },
       enabled: { type: "boolean" },
       tags: TAGS_SCHEMA,

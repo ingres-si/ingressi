@@ -43,7 +43,7 @@ Both 409s clear on the next sync. A key reply the master cannot use, a low-order
 
 Use HTTPS slave URLs in production. Set `INSTANCE_SYNC_ALLOW_HTTP=true` only for internal Docker networks; it exposes the sync token to anyone on the path. Slave URLs (from the UI, the API or `INSTANCE_SLAVES`) must not contain credentials, a query string or a fragment; `INSTANCE_SLAVES` entries with an invalid URL are skipped with a warning; entries with a missing name or URL, or a token that breaks the rules above, are skipped without one. The master does not follow redirects, and a request that exceeds `INSTANCE_SYNC_TIMEOUT_MS` (default 60 s) is reported as *"Sync timed out"*; the slave may still finish applying the config.
 
-See the [Environment Variables Reference](https://github.com/ingres-si/ingressi/wiki/Environment-Variables-Reference) for all `INSTANCE_*` options.
+See the [Configuration reference](configuration.md#environment-variables) for all `INSTANCE_*` options.
 
 ## Sync key pinning
 

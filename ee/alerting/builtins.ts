@@ -49,8 +49,8 @@ export const BUILT_IN_RULES: readonly BuiltInRule[] = [
   rule({ key: "waf_spike", type: "waf_spike", name: "WAF block spike", enabled: false, params: DEFAULT_RULE_PARAMS.waf_spike, forMinutes: 0, since: 1 }),
 ];
 
-const store = globalThis as typeof globalThis & { __ingressiBuiltInRules?: { done: boolean } };
-const state = (store.__ingressiBuiltInRules ??= { done: false });
+const store = globalThis as typeof globalThis & { __ingressiBuiltInRules?: { done: boolean; inFlight: Promise<void> | null } };
+const state = (store.__ingressiBuiltInRules ??= { done: false, inFlight: null });
 
 /** Adds the built-in rules this install does not have yet; returns how many were added. */
 export async function ensureBuiltInAlertRules(): Promise<number> {
@@ -73,6 +73,7 @@ export async function ensureBuiltInAlertRules(): Promise<number> {
         enabled: definition.enabled,
         params: JSON.stringify(definition.params),
         channelIds: "[]",
+        useDefaultChannels: true,
         cooldownMinutes: 60,
         notifyOnResolve: true,
         explain: false,
@@ -89,14 +90,23 @@ export async function ensureBuiltInAlertRules(): Promise<number> {
   return added;
 }
 
-/** ensureBuiltInAlertRules() once per process; a failure is retried on the next call. */
+/** ensureBuiltInAlertRules() once per process; concurrent callers share one run and a failure is retried. */
 export async function ensureBuiltInAlertRulesOnce(): Promise<void> {
   if (state.done) return;
-  await ensureBuiltInAlertRules();
-  state.done = true;
+  if (!state.inFlight) {
+    state.inFlight = ensureBuiltInAlertRules()
+      .then(() => {
+        state.done = true;
+      })
+      .finally(() => {
+        state.inFlight = null;
+      });
+  }
+  await state.inFlight;
 }
 
 /** Forgets that the built-in rules were checked (tests). */
 export function resetBuiltInAlertRulesCheck(): void {
   state.done = false;
+  state.inFlight = null;
 }

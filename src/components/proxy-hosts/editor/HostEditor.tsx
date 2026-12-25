@@ -30,7 +30,7 @@ import { EditorProvider, type EditorContextValue } from "./fields";
 import { TabAnchor } from "./TabAnchor";
 import { useLeaveGuard } from "@/src/components/hosts/useLeaveGuard";
 import { HEALTH_CHECKS_TARGET } from "@/app/(dashboard)/proxy-hosts/links";
-import { buildPayload, copyHostForm, hostToForm, LB_POLICIES, newHostForm, payloadIsEmpty, serializeUpstreams, withHealthChecksOn, type HostForm } from "./model";
+import { buildPayload, copyHostForm, headersFormCount, hostToForm, LB_POLICIES, newHostForm, payloadIsEmpty, serializeUpstreams, withHealthChecksOn, type HostForm } from "./model";
 import { fieldOfServerError, validateForm, type FieldErrors } from "./validate";
 import { ReviewPanel, type PreviewState } from "./ReviewPanel";
 import { RoutingSection } from "./RoutingSection";
@@ -55,6 +55,7 @@ const CARD_SECTIONS: Record<string, SectionId> = {
   "f-mtls": "access",
   "f-blocks": "access",
   hsts: "headers",
+  "host-headers": "headers",
   "f-redirects": "advanced",
   "f-error-pages": "advanced",
   "name-resolution": "advanced",
@@ -95,8 +96,10 @@ function sectionSummary(section: SectionId, form: HostForm, data: HostEditorData
       const chosen = data.certificates.find((certificate) => certificate.id === form.certificateId);
       return `${chosen?.name ?? "Chosen certificate"}${chosen?.type === "managed" ? left : ""}`;
     }
-    case "headers":
-      return `HSTS ${form.hstsEnabled ? "on" : "off"}`;
+    case "headers": {
+      const headerCount = headersFormCount(form.headers);
+      return `HSTS ${form.hstsEnabled ? "on" : "off"}${headerCount > 0 ? ` · ${plural(headerCount, "header rule")}` : ""}`;
+    }
     case "advanced": {
       const parts = [
         form.redirects.length > 0 ? plural(form.redirects.length, "redirect") : null,

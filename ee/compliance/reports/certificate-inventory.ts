@@ -14,6 +14,7 @@ import { eq, isNotNull } from "drizzle-orm";
 import { appDb } from "@/src/lib/db";
 import { caCertificates, certificates, issuedClientCertificates, l4ProxyHosts, proxyHosts } from "@/src/lib/db/schema";
 import { getAcmeSettings, getDnsProviderSettings } from "@/src/lib/settings";
+import { ACME_KEY_TYPE_LABELS, effectiveAcmeKeyType } from "@/src/lib/acme-key-types";
 import { isDomainCoveredByCert } from "@/src/lib/cert-domain-match";
 import {
   auditEventSection,
@@ -408,6 +409,7 @@ export async function buildCertificateInventory(context: BuildContext): Promise<
       ),
       keyValueSection("acme", "Automatic certificates", "How Caddy obtains and renews managed certificates.", [
         ["Certificate authority", acmeIssuer],
+        ["Key type of new certificates", ACME_KEY_TYPE_LABELS[effectiveAcmeKeyType(acme?.keyType)]],
         ["Default challenge", defaultChallenge],
         ["Certificates with their PEM stored in the dashboard", withPem],
         ["L4 hosts terminating TLS", tlsL4],

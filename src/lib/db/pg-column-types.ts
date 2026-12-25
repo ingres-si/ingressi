@@ -212,6 +212,7 @@ export const PG_INTEGER_COLUMNS: Readonly<Record<string, Readonly<Record<string,
   },
   // A new row per client address and path: the id grows quickly. lastRequest is in milliseconds.
   auth_rate_limits: { id: "int8", count: "int4", lastRequest: "int8" },
+  config_variables: { id: "int4", createdBy: "int4" },
 };
 
 /** The PostgreSQL width of an integer column, or undefined when it is not classified. */

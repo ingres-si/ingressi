@@ -33,7 +33,6 @@ function host(overrides: Partial<ProxyHost> = {}): ProxyHost {
     sslForced: true,
     hstsEnabled: true,
     hstsSubdomains: false,
-    allowWebsocket: true,
     preserveHostHeader: true,
     skipHttpsHostnameValidation: false,
     enabled: true,
@@ -64,13 +63,14 @@ function host(overrides: Partial<ProxyHost> = {}): ProxyHost {
     forwardAuth: null,
     redirects: [{ from: '/docs', to: 'https://docs.example.com/', status: 302 }],
     rewrite: null,
-    locationRules: [{ path: '/api/*', upstreams: ['http://10.0.0.9:9000'], loadBalancer: null }],
+    locationRules: [{ path: '/api/*', inheritUpstreams: false, upstreams: ['http://10.0.0.9:9000'], loadBalancer: null, stripPrefix: null, headers: null }],
     pathAllows: [],
     pathBlocks: [{ path: '/metrics', status: 404 }],
     pathAccessLists: [],
     pathRewrites: [],
     errorPages: [{ statuses: [502, 503], body: '<h1>Down</h1>' }],
     rateLimit: { enabled: true, mode: 'merge', rules: [{ path: '/login', methods: ['POST'], key: 'client_ip', events: 5, window: '30s' }] },
+    headers: null,
     tags: ['prod'],
     ...overrides,
   };
@@ -209,7 +209,7 @@ describe('host editor payload', () => {
     const special = ['unix//run/app.sock', '{env.BACKEND}:8080', 'backend'];
     const stored = host({
       upstreams: [...special, 'plain:8080', '[::1]:9000', 'http://10.0.0.5:8080', 'https://tls.example.com'],
-      locationRules: [{ path: '/api/*', upstreams: ['unix//run/api.sock', 'api:9000'], loadBalancer: null }],
+      locationRules: [{ path: '/api/*', inheritUpstreams: false, upstreams: ['unix//run/api.sock', 'api:9000'], loadBalancer: null, stripPrefix: null, headers: null }],
     });
     const saved = hostToForm(stored);
     expect(saved.upstreams.map((row) => [row.scheme, row.address])).toEqual([
@@ -256,7 +256,6 @@ describe('host editor payload', () => {
       sslForced: true,
       hstsEnabled: true,
       hstsSubdomains: true,
-      allowWebsocket: true,
       preserveHostHeader: true,
       certificateId: null,
       accessListId: null,

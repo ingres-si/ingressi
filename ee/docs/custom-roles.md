@@ -68,6 +68,7 @@ A role's `scopeTags` limit its `proxy_hosts`, `l4_proxy_hosts` and `certificates
 Whatever their role, only administrators can:
 
 - set raw Caddy JSON on a proxy host (`customReverseProxyJson`, `customPreHandlersJson`), or the raw `meta` object of an L4 host;
+- manage secret entries under **Settings → Variables and secrets** (`isSecret: true`), modify variables referenced inside custom Caddy JSON, put Caddy host placeholders (`{env.…}`, `{file.…}`, `{system.…}`) in variables, or add/change/remove `{{secret.*}}` references in proxy host or per-path headers (non-administrators with `settings:write` may manage plain variables only);
 - make Caddy connect to its own admin API: port 2019 in any spelling (a port range, a network prefix), a unix socket or file descriptor, or a Caddy placeholder, in HTTP upstreams, location rules, the Authentik outpost, the forward-auth server, L4 upstreams and active health-check ports; nor an L4 listen address other than `[host]:port`, or a placeholder in an L4 matcher value;
 - add a destination to a proxy host that carries raw Caddy JSON: an upstream, an upstream of a location rule, the Authentik outpost or the forward-auth server. The JSON can hold what only Caddy can read (an `{env.…}` or `{file.…}` placeholder in a request header, a client certificate for the upstream), and whoever chooses where the requests go receives it. Removing or reordering the destinations the host has is not limited. The JSON text itself is readable by everyone who can read the host, so keep secrets out of it and use placeholders;
 - use Caddy placeholders in the settings Caddy expands them in when it loads the configuration (general, ACME, Cloudflare and DNS provider settings), where `{env.…}` and `{file.…}` would read the Caddy container's environment and files;
@@ -269,6 +270,7 @@ Every guard of a route, page or server action and the permission it checks. Rout
 | `app/(dashboard)/settings/actions.ts` | `suppressWafRuleForHostAction` | `waf:write` |
 | `app/(dashboard)/settings/actions.ts` | `updateWafSettingsActionUnlocked` | `waf:write` |
 | `app/(dashboard)/settings/ai/page.tsx` | `AiSettingsPage` | `ai:read` |
+| `app/(dashboard)/settings/variables/page.tsx` | `VariablesPage` | `settings:read` |
 | `app/(dashboard)/settings/page.tsx` | `SettingsPage` | `settings:read` |
 | `app/(dashboard)/sign-in/page.tsx` | `SignInPage` | `sso:read` |
 | `app/(dashboard)/sso/page.tsx` | `SsoPage` | `sso:read` |
@@ -654,6 +656,11 @@ Every guard of a route, page or server action and the permission it checks. Rout
 | `app/api/v1/users/overview/route.ts` | `GET` | `users:read` |
 | `app/api/v1/users/route.ts` | `GET` | `users:read` |
 | `app/api/v1/users/route.ts` | `POST` | `users:write` |
+| `app/api/v1/variables/[id]/route.ts` | `GET` | `settings:read` |
+| `app/api/v1/variables/[id]/route.ts` | `PUT` | `settings:write` |
+| `app/api/v1/variables/[id]/route.ts` | `DELETE` | `settings:write` |
+| `app/api/v1/variables/route.ts` | `GET` | `settings:read` |
+| `app/api/v1/variables/route.ts` | `POST` | `settings:write` |
 | `app/api/v1/waf/events/[id]/explain/route.ts` | `GET` | `waf:read` |
 | `app/api/v1/waf/events/[id]/suggested-exclusion/route.ts` | `GET` | `waf:read` |
 | `app/api/v1/waf/events/route.ts` | `GET` | `waf:read` |
@@ -676,12 +683,14 @@ Every guard of a route, page or server action and the permission it checks. Rout
 | `ee/ai/ui/tuning-actions.ts` | `run` | `waf:write` |
 | `ee/alerting/ui/actions.ts` | `saveAlertChannelAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `setAlertChannelEnabledAction` | `alerts:write` |
+| `ee/alerting/ui/actions.ts` | `setAlertChannelDefaultAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `deleteAlertChannelAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `testAlertChannelAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `testAlertChannelDraftAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `saveAlertRuleAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `setAlertRuleEnabledAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `deleteAlertRuleAction` | `alerts:write` |
+| `ee/alerting/ui/actions.ts` | `bulkAlertRulesAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `silenceAlertAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `endAlertSilenceAction` | `alerts:write` |
 | `ee/alerting/ui/actions.ts` | `saveAiSettingsAction` | `ai:write` |

@@ -4,6 +4,7 @@ import { APP_VERSION } from "@/src/lib/app-version";
 import { BRAND_NAME } from "@/src/lib/brand";
 import { PERMISSIONS } from "@/src/lib/permissions";
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_HOST } from "@/src/lib/host-tags";
+import { ACME_KEY_TYPES } from "@/src/lib/acme-key-types";
 import { MONETIZATION_OPENAPI_PATHS, MONETIZATION_OPENAPI_SCHEMAS, MONETIZATION_OPENAPI_TAG } from "@/ee/monetization/openapi";
 import { WHITE_LABEL_OPENAPI_PATHS, WHITE_LABEL_OPENAPI_SCHEMAS, WHITE_LABEL_OPENAPI_TAG } from "@/ee/white-label/openapi";
 import { brandName } from "@/ee/white-label/store";
@@ -843,6 +844,128 @@ const spec = {
     // ── Access Lists ────────────────────────────────────────────────
     ...ACCESS_LISTS_OPENAPI_PATHS,
 
+    // ── Variables and Secrets ───────────────────────────────────────
+    "/api/v1/variables": {
+      get: {
+        tags: ["Settings"],
+        summary: "List variables and secrets",
+        description: "Lists all configuration variables and secrets referenced as `{{var.NAME}}` or `{{secret.NAME}}`. Secret values are never returned (`value` is always `null` for secrets).",
+        operationId: "listConfigVariables",
+        responses: {
+          "200": {
+            description: "Array of variables and secrets",
+            content: {
+              "application/json": {
+                schema: { type: "array", items: { $ref: "#/components/schemas/ConfigVariable" } },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+        },
+      },
+      post: {
+        tags: ["Settings"],
+        summary: "Create a variable or secret",
+        description: "Creates a plain variable (`settings:write`) or an encrypted secret (administrators only).",
+        operationId: "createConfigVariable",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ConfigVariableInput" },
+            },
+          },
+        },
+        responses: {
+          "201": {
+            description: "Created variable or secret (value is redacted for secrets)",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ConfigVariable" },
+              },
+            },
+          },
+          "400": { $ref: "#/components/responses/BadRequest" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "409": { description: "Variable name already exists" },
+        },
+      },
+    },
+    "/api/v1/variables/{id}": {
+      get: {
+        tags: ["Settings"],
+        summary: "Get a variable or secret by ID",
+        operationId: "getConfigVariable",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        responses: {
+          "200": {
+            description: "Variable or secret metadata (secret values are always null)",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ConfigVariable" },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+        },
+      },
+      put: {
+        tags: ["Settings"],
+        summary: "Update or rotate a variable or secret",
+        description: "Updates a variable or rotates a secret. For secrets, omitting `value` (or passing empty string/null) preserves the stored ciphertext. Changes to referenced variables apply immediately to Caddy.",
+        operationId: "updateConfigVariable",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ConfigVariableUpdateInput" },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Updated variable or secret",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ConfigVariable" },
+              },
+            },
+          },
+          "400": { $ref: "#/components/responses/BadRequest" },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "409": { description: "Name conflict or variable is still referenced" },
+        },
+      },
+      delete: {
+        tags: ["Settings"],
+        summary: "Delete a variable or secret",
+        description: "Refuses with 409 if any proxy host references the variable or secret.",
+        operationId: "deleteConfigVariable",
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+        responses: {
+          "200": {
+            description: "Deleted",
+            content: {
+              "application/json": {
+                schema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] },
+              },
+            },
+          },
+          "401": { $ref: "#/components/responses/Unauthorized" },
+          "403": { $ref: "#/components/responses/Forbidden" },
+          "404": { $ref: "#/components/responses/NotFound" },
+          "409": { description: "Variable or secret is referenced by proxy hosts" },
+        },
+      },
+    },
+
     // ── Settings ────────────────────────────────────────────────────
     "/api/v1/settings/{group}": {
       get: {
@@ -886,8 +1009,9 @@ const spec = {
             content: {
               "application/json": {
                 schema: {
-                  oneOf: [
+                  anyOf: [
                     { $ref: "#/components/schemas/GeneralSettings" },
+                    { $ref: "#/components/schemas/AcmeSettings" },
                     { $ref: "#/components/schemas/CloudflareStatus" },
                     { $ref: "#/components/schemas/DnsProviderStatus" },
                     { $ref: "#/components/schemas/AuthentikSettings" },
@@ -949,8 +1073,9 @@ const spec = {
           content: {
             "application/json": {
               schema: {
-                oneOf: [
+                anyOf: [
                   { $ref: "#/components/schemas/GeneralSettings" },
+                  { $ref: "#/components/schemas/AcmeSettings" },
                   { $ref: "#/components/schemas/CloudflareSettings" },
                   { $ref: "#/components/schemas/AuthentikSettings" },
                   { $ref: "#/components/schemas/MetricsSettings" },
@@ -3644,15 +3769,76 @@ const spec = {
         },
         required: ["path_prefix"],
       },
+      HeaderOperations: {
+        type: "object",
+        description: "HTTP headers to set or remove in one direction",
+        properties: {
+          set: {
+            type: "object",
+            additionalProperties: { type: "string" },
+            example: { "X-Custom-Header": "value" },
+          },
+          remove: {
+            type: "array",
+            items: { type: "string" },
+            example: ["X-Powered-By"],
+          },
+        },
+      },
+      ProxyHeaders: {
+        type: "object",
+        description: "Request and response header mutations for a proxy host or path route. Request headers may reference `{{var.NAME}}` and (for admins) `{{secret.NAME}}`; response headers may reference `{{var.NAME}}` only.",
+        properties: {
+          request: { $ref: "#/components/schemas/HeaderOperations" },
+          response: { $ref: "#/components/schemas/HeaderOperations" },
+        },
+      },
+      ConfigVariable: {
+        type: "object",
+        description: "Configuration variable or write-only secret referenced as `{{var.NAME}}` or `{{secret.NAME}}`",
+        properties: {
+          id: { type: "integer" },
+          name: { type: "string", example: "API_TOKEN" },
+          isSecret: { type: "boolean" },
+          value: { type: ["string", "null"], description: "Plaintext value for variables; always null for secrets" },
+          hasValue: { type: "boolean" },
+          description: { type: ["string", "null"] },
+          usageCount: { type: "integer", description: "Number of proxy hosts referencing this entry" },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+        required: ["id", "name", "isSecret", "value", "hasValue", "usageCount", "createdAt", "updatedAt"],
+      },
+      ConfigVariableInput: {
+        type: "object",
+        properties: {
+          name: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$", example: "UPSTREAM_API_KEY" },
+          isSecret: { type: "boolean", default: false },
+          value: { type: "string" },
+          description: { type: ["string", "null"], maxLength: 500 },
+        },
+        required: ["name", "value"],
+      },
+      ConfigVariableUpdateInput: {
+        type: "object",
+        properties: {
+          name: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" },
+          value: { type: ["string", "null"], description: "For secrets, omit or pass empty/null to keep the current secret" },
+          description: { type: ["string", "null"], maxLength: 500 },
+        },
+      },
       LocationRule: {
         type: "object",
-        description: "Route a path pattern to specific upstream servers (like nginx location blocks)",
+        description: "Route a path pattern to specific upstream servers or the host's main upstreams, with optional prefix stripping and per-path headers",
         properties: {
           path: { type: "string", example: "/ws/*", description: "Caddy path pattern to match" },
-          upstreams: { type: "array", items: { type: "string" }, example: ["ws-backend:8080", "ws-backend2:8080"], description: "Upstream servers for this path" },
+          inheritUpstreams: { type: "boolean", default: false, description: "When true, route to the host's main upstreams instead of separate upstreams" },
+          upstreams: { type: "array", items: { type: "string" }, example: ["ws-backend:8080", "ws-backend2:8080"], description: "Upstream servers for this path (empty when inheritUpstreams is true)" },
           loadBalancer: { oneOf: [{ $ref: "#/components/schemas/LoadBalancerConfig" }, { type: "null" }], description: "Optional per-rule load balancing and health checks for this path's upstreams" },
+          stripPrefix: { type: ["string", "null"], example: "/api", description: "Optional path prefix stripped before proxying (evaluated after WAF, access lists, and auth)" },
+          headers: { oneOf: [{ $ref: "#/components/schemas/ProxyHeaders" }, { type: "null" }], description: "Optional per-path request/response headers (merged on top of host headers)" },
         },
-        required: ["path", "upstreams"],
+        required: ["path"],
       },
       PathAllowRule: {
         type: "object",
@@ -3703,7 +3889,6 @@ const spec = {
           sslForced: { type: "boolean" },
           hstsEnabled: { type: "boolean" },
           hstsSubdomains: { type: "boolean" },
-          allowWebsocket: { type: "boolean" },
           preserveHostHeader: { type: "boolean" },
           skipHttpsHostnameValidation: { type: "boolean" },
           enabled: { type: "boolean" },
@@ -3739,6 +3924,7 @@ const spec = {
           },
           pathRewrites: { type: "array", items: { $ref: "#/components/schemas/PathRewriteRule" }, description: "Internal URI rewrites applied before proxying" },
           rateLimit: { oneOf: [{ $ref: "#/components/schemas/ProxyHostRateLimit" }, { type: "null" }], description: "Per-host rate limiting; null inherits the global defaults" },
+          headers: { oneOf: [{ $ref: "#/components/schemas/ProxyHeaders" }, { type: "null" }], description: "Host-level request and response header rules" },
           tags: { $ref: "#/components/schemas/HostTags" },
         },
         required: ["id", "name", "domains", "upstreams", "enabled", "createdAt", "updatedAt"],
@@ -3754,7 +3940,6 @@ const spec = {
           sslForced: { type: "boolean" },
           hstsEnabled: { type: "boolean" },
           hstsSubdomains: { type: "boolean" },
-          allowWebsocket: { type: "boolean" },
           preserveHostHeader: { type: "boolean" },
           skipHttpsHostnameValidation: { type: "boolean" },
           enabled: { type: "boolean" },
@@ -3790,6 +3975,10 @@ const spec = {
           rateLimit: {
             oneOf: [{ $ref: "#/components/schemas/ProxyHostRateLimit" }, { type: "null" }],
             description: "Per-host rate limiting; replaces the stored value, null removes it. Validated strictly (400 on an unknown field or a value out of range)",
+          },
+          headers: {
+            oneOf: [{ $ref: "#/components/schemas/ProxyHeaders" }, { type: "null" }],
+            description: "Host-level request and response header rules; null removes them",
           },
           tags: { $ref: "#/components/schemas/HostTagsInput" },
         },
@@ -3972,6 +4161,27 @@ const spec = {
         },
         required: ["primaryDomain"],
       },
+      AcmeSettings: {
+        type: "object",
+        description: "How Caddy obtains certificates over ACME. PUT replaces the whole group: fields left out are cleared.",
+        properties: {
+          caUrl: {
+            anyOf: [
+              { type: "string", format: "uri" },
+              { type: "string", maxLength: 0 },
+            ],
+            description: "Custom ACME directory (HTTPS). Empty or absent: Let's Encrypt.",
+            example: "https://ca.internal.example.com/acme/acme/directory",
+          },
+          caRootPem: { type: "string", description: "PEM root certificate for the directory's own TLS certificate, if it is not publicly trusted." },
+          keyType: {
+            type: "string",
+            enum: [...ACME_KEY_TYPES],
+            description: "Key type of the certificates Caddy obtains or renews from now on. Absent: p384 (ECDSA P-384). Certificates already issued keep their key until renewal.",
+            example: "p384",
+          },
+        },
+      },
       CloudflareSettings: {
         type: "object",
         description: "Write-only legacy Cloudflare settings. The API token is accepted on update but never returned by GET.",
@@ -4061,6 +4271,16 @@ const spec = {
         properties: {
           enabled: { type: "boolean" },
           format: { type: "string", enum: ["json", "console"] },
+          redacted_headers: {
+            type: "array",
+            items: { type: "string" },
+            description: "Extra HTTP header names replaced with REDACTED in access and WAF audit logs. Omit to use built-in defaults; pass [] to redact only built-in credential and payment headers.",
+          },
+          redacted_query_params: {
+            type: "array",
+            items: { type: "string" },
+            description: "Query parameter names replaced with REDACTED in logged URIs. Omit to use built-in defaults; pass [] to disable query parameter redaction.",
+          },
         },
         required: ["enabled"],
       },
@@ -4966,6 +5186,7 @@ const spec = {
           name: { type: "string" },
           type: { type: "string", enum: ["email", "slack", "teams", "webhook", "pagerduty", "ntfy", "telegram"] },
           enabled: { type: "boolean" },
+          isDefault: { type: "boolean", description: "Default channels are notified automatically by rules with useDefaultChannels enabled" },
           config: {
             description: "Non-secret settings of the channel type; credentials appear only as has* flags.",
             oneOf: [
@@ -5006,7 +5227,7 @@ const spec = {
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
         },
-        required: ["id", "name", "type", "enabled", "config", "lastDeliveryAt", "lastDeliveryError", "createdAt", "updatedAt"],
+        required: ["id", "name", "type", "enabled", "isDefault", "config", "lastDeliveryAt", "lastDeliveryError", "createdAt", "updatedAt"],
       },
       AlertChannelConfigInput: {
         type: "object",
@@ -5043,6 +5264,7 @@ const spec = {
           name: { type: "string", maxLength: 100 },
           type: { type: "string", enum: ["email", "slack", "teams", "webhook", "pagerduty", "ntfy", "telegram"] },
           enabled: { type: "boolean", default: true },
+          isDefault: { type: "boolean", default: false },
           config: { $ref: "#/components/schemas/AlertChannelConfigInput" },
         },
         required: ["name", "type", "config"],
@@ -5053,6 +5275,7 @@ const spec = {
         properties: {
           name: { type: "string", maxLength: 100 },
           enabled: { type: "boolean" },
+          isDefault: { type: "boolean" },
           config: { $ref: "#/components/schemas/AlertChannelConfigInput" },
         },
       },
@@ -5098,6 +5321,7 @@ const spec = {
           enabled: { type: "boolean" },
           params: { $ref: "#/components/schemas/AlertRuleParams" },
           channelIds: { type: "array", items: { type: "integer" } },
+          useDefaultChannels: { type: "boolean", description: "When true, notifies every enabled default channel instead of channelIds" },
           cooldownMinutes: { type: "integer", description: "Minimum time between two firing notifications for the same subject" },
           notifyOnResolve: { type: "boolean", description: "Send a notice when the condition clears (PagerDuty incidents are always resolved)" },
           explain: { type: "boolean", description: "Append an AI-generated explanation (AI analyst)" },
@@ -5136,7 +5360,7 @@ const spec = {
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
         },
-        required: ["id", "name", "type", "enabled", "params", "channelIds", "cooldownMinutes", "notifyOnResolve", "explain", "scope", "scopeLabel", "forMinutes", "firing", "pending", "lastFiredAt", "mute", "createdAt", "updatedAt"],
+        required: ["id", "name", "type", "enabled", "params", "channelIds", "useDefaultChannels", "cooldownMinutes", "notifyOnResolve", "explain", "scope", "scopeLabel", "forMinutes", "firing", "pending", "lastFiredAt", "mute", "createdAt", "updatedAt"],
       },
       AlertSilence: {
         type: "object",
@@ -5225,6 +5449,7 @@ const spec = {
           enabled: { type: "boolean", default: true },
           params: { $ref: "#/components/schemas/AlertRuleParams" },
           channelIds: { type: "array", items: { type: "integer" }, maxItems: 20 },
+          useDefaultChannels: { type: "boolean", default: false },
           cooldownMinutes: { type: "integer", minimum: 0, maximum: 10080, default: 60 },
           notifyOnResolve: { type: "boolean", default: true },
           explain: { type: "boolean", default: false },
@@ -5247,6 +5472,7 @@ const spec = {
           enabled: { type: "boolean" },
           params: { $ref: "#/components/schemas/AlertRuleParams" },
           channelIds: { type: "array", items: { type: "integer" }, maxItems: 20 },
+          useDefaultChannels: { type: "boolean" },
           cooldownMinutes: { type: "integer", minimum: 0, maximum: 10080 },
           notifyOnResolve: { type: "boolean" },
           explain: { type: "boolean" },

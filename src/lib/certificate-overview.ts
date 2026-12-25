@@ -214,11 +214,15 @@ export async function buildCertificateOverview(access: Access, options: Certific
 
   // The names each certificate covers: an imported certificate's SANs (they
   // may include wildcards the entry does not list), else its domain list.
-  const certInfo = new Map<number, { domains: string[]; pem: PemInfo | null }>();
+  const certInfo = new Map<number, { domains: string[]; pem: PemInfo | null; canCoverAcmeHosts: boolean }>();
   for (const cert of visibleCerts) {
     const listed = parseDomains(cert.domainNames);
     const pem = cert.type === "imported" && cert.certificatePem ? parsePemInfo(cert.certificatePem) : null;
-    certInfo.set(cert.id, { domains: pem?.sanDomains.length ? pem.sanDomains : listed, pem });
+    certInfo.set(cert.id, {
+      domains: pem?.sanDomains.length ? pem.sanDomains : listed,
+      pem,
+      canCoverAcmeHosts: cert.type === "imported" || Boolean(cert.autoRenew),
+    });
   }
 
   // ACME hosts (no chosen certificate). A host whose names an existing
@@ -228,7 +232,7 @@ export async function buildCertificateOverview(access: Access, options: Certific
     if (host.certificateId !== null) continue;
     let coveredBy: number | null = null;
     for (const [certId, info] of certInfo) {
-      if (host.domains.length > 0 && host.domains.every((d) => isDomainCoveredByCert(d, info.domains))) {
+      if (info.canCoverAcmeHosts && host.domains.length > 0 && host.domains.every((d) => isDomainCoveredByCert(d, info.domains))) {
         coveredBy = certId;
         break;
       }

@@ -12,7 +12,7 @@ For a single install, SQLite needs nothing and stays the default.
 
 ## Requirements
 
-- PostgreSQL 16 or later. Ingressi is tested on PostgreSQL 17.
+- PostgreSQL 16 or later. Ingressi is tested on PostgreSQL 19.
 - A database in UTF-8 with the C collation and character classification, so text sorts and matches as it does on SQLite. Create it from `template0`:
 
   ```sql
@@ -43,7 +43,7 @@ When it is stopped, Ingressi finishes its work first: it writes the API monetiza
 
 ### With the bundled PostgreSQL
 
-`docker-compose.postgres.yml`, an override of `docker-compose.yml`, runs PostgreSQL 17 next to Ingressi: a database created with the C collation, a health check, the `postgres-data` volume, and no published port (only the containers of the stack reach it). The web service connects to it and starts once it is ready.
+`docker-compose.postgres.yml`, an override of `docker-compose.yml`, runs PostgreSQL 19 next to Ingressi: a database created with the C collation, a health check, the `postgres-data` volume, and no published port (only the containers of the stack reach it). The web service connects to it and starts once it is ready.
 
 1. In `.env`, set `POSTGRES_PASSWORD` besides the usual variables. Use letters and digits only: it goes into the connection URL as it is.
 
@@ -152,6 +152,8 @@ The exit status is 0 when the copy (or the comparison) succeeded, 1 when it was 
 ## Upgrades
 
 Upgrade as usual: pull the new image and recreate the web container. Its first start migrates the PostgreSQL database. An older version refuses to start on a database a newer one migrated, so with several replicas, stop every one of them before you start the new version ([Upgrades and restarts](../ee/docs/high-availability.md#upgrades-and-restarts)).
+
+For a major PostgreSQL upgrade of the bundled container (for example, PostgreSQL 17 to 19, where PostgreSQL 18+ also moved the volume mount from `/var/lib/postgresql/data` to `/var/lib/postgresql`), dump the database with `pg_dump` while the web container is stopped, recreate `postgres` with a fresh volume, and restore with `pg_restore` before starting `web` again.
 
 ## Several replicas
 

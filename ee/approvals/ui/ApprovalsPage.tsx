@@ -61,8 +61,12 @@ async function decidedPage(access: Access, requested: number) {
 /** Names of the channels that enabled "change waiting for approval" rules notify. */
 async function approvalAlertChannels(): Promise<string[]> {
   const [rules, channels] = await Promise.all([listAlertRules(), listAlertChannels()]);
-  const names = new Map(channels.filter((channel) => channel.enabled).map((channel) => [channel.id, channel.name]));
-  const ids = rules.filter((rule) => rule.enabled && rule.type === "approval_pending").flatMap((rule) => rule.channelIds);
+  const enabled = channels.filter((channel) => channel.enabled);
+  const names = new Map(enabled.map((channel) => [channel.id, channel.name]));
+  const defaultIds = enabled.filter((channel) => channel.isDefault).map((channel) => channel.id);
+  const ids = rules
+    .filter((rule) => rule.enabled && rule.type === "approval_pending")
+    .flatMap((rule) => (rule.useDefaultChannels ? defaultIds : rule.channelIds));
   return [...new Set(ids.map((id) => names.get(id)).filter((name): name is string => Boolean(name)))];
 }
 

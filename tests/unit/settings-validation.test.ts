@@ -221,6 +221,20 @@ describe("REST settings runtime validation", () => {
     }
   });
 
+  it("accepts the ACME key types Caddy and public CAs support", () => {
+    for (const keyType of ["p384", "rsa4096"]) {
+      expect(validateSettingsGroup("acme", { keyType })).toEqual({ keyType });
+    }
+    expect(validateSettingsGroup("acme", { caUrl: "https://ca.example.com/acme/directory", keyType: "p384" }))
+      .toEqual({ caUrl: "https://ca.example.com/acme/directory", keyType: "p384" });
+  });
+
+  it("rejects other ACME key types", () => {
+    for (const keyType of ["p256", "rsa2048", "ed25519", "rsa8192", "P384", "secp384r1", "", 384, null, true]) {
+      expect(() => validateSettingsGroup("acme", { keyType })).toThrow(/acme\.keyType must be one of: p384, rsa4096/);
+    }
+  });
+
   it("rejects non-line-break control characters in ACME root PEM values", () => {
     expect(() => validateSettingsGroup("acme", {
       caRootPem: "-----BEGIN CERTIFICATE-----\nsecret\u0000suffix\n-----END CERTIFICATE-----",
@@ -276,5 +290,47 @@ describe("trusted-proxies.proxy_protocol_ranges", () => {
 
   it("throws the settings validation error the REST route turns into a 400", () => {
     expect(() => validateSettingsGroup("trusted-proxies", { ...base, proxy_protocol_ranges: ["nope"] })).toThrow(SettingsValidationError);
+  });
+});
+
+describe("logging redaction validation", () => {
+  it("normalizes and deduplicates header names while preserving query param case", () => {
+    const result = validateSettingsGroup("logging", {
+      enabled: true,
+      format: "json",
+      redacted_headers: [" x-api-key ", "X-API-KEY", "private-token"],
+      redacted_query_params: [" token ", "Token", "token"],
+    });
+    expect(result).toEqual({
+      enabled: true,
+      format: "json",
+      redacted_headers: ["X-Api-Key", "Private-Token"],
+      redacted_query_params: ["token", "Token"],
+    });
+  });
+
+  it("accepts explicit empty redaction arrays", () => {
+    const input = {
+      enabled: true,
+      format: "json",
+      redacted_headers: [],
+      redacted_query_params: [],
+    };
+    expect(validateSettingsGroup("logging", input)).toEqual(input);
+  });
+
+  it("rejects invalid header names and query parameter names", () => {
+    expect(() => validateSettingsGroup("logging", {
+      enabled: true,
+      redacted_headers: ["Bad Header"],
+    })).toThrow(/valid HTTP header name/);
+    expect(() => validateSettingsGroup("logging", {
+      enabled: true,
+      redacted_query_params: ["a=b"],
+    })).toThrow(/valid query parameter name/);
+    expect(() => validateSettingsGroup("logging", {
+      enabled: true,
+      redacted_query_params: ["foo&bar"],
+    })).toThrow(/valid query parameter name/);
   });
 });

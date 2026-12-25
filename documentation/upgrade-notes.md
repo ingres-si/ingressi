@@ -4,9 +4,39 @@ Pull the new images and recreate the containers with `docker compose pull && doc
 
 ## Upgrading to the next release
 
-- **MCP server.** `/api/mcp` is a Model Context Protocol endpoint for AI clients, protected by OAuth 2.1 (PKCE, dynamic client registration, rotating refresh tokens) and limited to the permissions of the account that approves each client. It is on by default; **Settings → MCP server** turns it off, closes client registration and lists every grant. See [mcp.md](mcp.md). Database migration `0067` adds four tables; it runs on start.
+- **MCP server.** `/api/mcp` is a Model Context Protocol endpoint for AI clients, protected by OAuth 2.1 (PKCE, dynamic client registration, rotating refresh tokens) and limited to the permissions of the account that approves each client. It is on by default; **Settings → MCP server** turns it off, closes client registration and lists every grant. See [mcp.md](mcp.md). Database migration `0069` adds four tables; it runs on start.
+
+## Upgrading to v2.14.0
+
+- **Path-based routing parity and host headers (#430).** Proxy hosts and per-path location rules support first-class request and response headers, path prefix stripping and inheriting the host's upstream. See [proxy-host-editor.md](proxy-host-editor.md).
+- **Variables and secrets store (#429).** Reusable plaintext variables (`{{var.NAME}}`) and AES-256-GCM encrypted secrets (`{{secret.NAME}}`) live under **Settings → Variables** (`/settings/variables`, REST: `/api/v1/variables`) and expand inside request headers and custom Caddy JSON. Secrets are administrator-only and cannot be placed in response headers.
+- **Configurable log redaction and WAF audit log hardening (#435).** `access.log`, `waf-audit.log` and `waf-rules.log` redact common token headers (`Private-Token`, `Job-Token`, `Runner-Token`, `X-Api-Key`, `X-Csrf-Token`, `X-Xsrf-Token`) and query parameters (`token`, `access_token`, `private_token`, `api_key`, `password`) by default, editable under **Analytics → Settings → Access log** (REST: `redacted_headers` and `redacted_query_params` in `/api/v1/settings/logging`; pass `[]` to redact only built-in credential and payment headers). `waf-audit.log` omits response headers (`SecAuditLogParts ABHZ`) and is created with mode `0640` (pre-existing files have world permissions removed on Caddy startup), matching the other logs; custom setups without `CADDY_GID` on `web` need it to read `waf-audit.log`. Deployments with WAF enabled must update `ingressi-caddy` alongside `ingressi-web` so Caddy has the `waf_audit_redaction` and `waf_rules_redacted` modules. See [settings.md](settings.md) and [waf.md](waf.md).
+- **Overview.** An empty **Needs attention** card now shows only its title row.
+- **Dependency updates.** `@xmldom/xmldom` (#428), and the production (#433) and development (#431) dependency groups.
+- Database migration `0068` adds the `config_variables` table (SQLite and PostgreSQL); it runs on start.
+
+## Upgrading to v2.13.0
+
+- **The bundled PostgreSQL is now PostgreSQL 19.** This only matters if you run `docker-compose.postgres.yml` and update it from this repository. A PostgreSQL 17 volume does not start under PostgreSQL 19: the `postgres` container exits and the stack waits for it. Your data stays untouched. Before you update the file, dump the database. Then recreate `postgres` on a fresh volume and restore the dump before you start `web`. See [postgresql.md](postgresql.md#upgrades). If you keep your current `docker-compose.postgres.yml`, nothing changes. Your own PostgreSQL server needs nothing.
+- **Certificates use ECDSA P-384 keys.** Caddy used its default key type, P-256, which Chrome stops trusting for CA keys from March 15, 2027. Use **RSA 4096** instead for clients without ECDSA (**Certificates → Certificate settings → Certificate authority → Key type**). Existing certificates switch keys at their next renewal. A custom ACME directory must accept the chosen key type. REST: `keyType` in the `acme` settings group (`p384` or `rsa4096`). See [certificates.md](certificates.md#obtaining-and-storing-certificates).
+- **The WAF inspects WebSocket upgrade requests.** It used to skip every request that carried WebSocket upgrade headers, so it never inspected those requests. It now inspects them like any other request. WebSockets keep working on WAF-protected hosts. The host editor's **WebSockets** switch is gone: Caddy proxies WebSockets on every host, as it always did. REST: `allowWebsocket` is no longer returned, and it is ignored when sent.
+- **Managed certificates cover all of their configured domains.** A managed certificate with auto-renew that a proxy host uses is now obtained for every domain configured on it, not only for the hosts' own names. This includes a wildcard certificate covering ACME hosts.
+- **L4 ports come back after Caddy is recreated on its own.** The L4 port manager checks that Caddy's container still publishes the L4 ports. If it doesn't, the manager reapplies them. (#421)
+- **Dependency updates.**
+  - The Caddy image is built with Go 1.27.5 and coraza-caddy 2.7.0, with OWASP CRS 4.30.
+  - Litestream 0.5.20.
+  - The production and development dependency groups.
+- No database migration.
+
+## Upgrading to v2.12.0
+
+- **Default alert channels and bulk rule actions.** Alert channels can be marked as default (`isDefault`), and built-in rules (along with any rule set to **Default channels**, `useDefaultChannels: true`) notify them automatically without editing every rule. The Rules tab also supports selecting multiple rules to assign channels, enable or disable them in one action.
+- **Faster alert rule saves and history queries.** Batched alert episode resolution into one indexed query, bounded firing-alert event lookups, stopped loading recent history on non-history tabs and removed redundant page refreshes after alert actions so saving rules no longer stalls.
 - **Access lists for some paths** of a host (`pathAccessLists`, **Access → Access lists for paths**): requests to those paths must also pass the list's rules and Basic Auth. See [access-lists.md](access-lists.md#lists-for-some-paths-only). (#387)
 - **Changing a proxy host's access list needs `access_lists:write`.** A non-administrator used to need `access_lists:read` to choose one and nothing to remove one. Roles that should keep doing this need `access_lists:write`.
+- **AI analytics questions scope WAF rule questions to WAF-blocked traffic.** (#406)
+- **Caddy built with Go 1.27.4 security fixes**, refreshed compatibility pins and dependency updates. (#385, #405, #410, #411, #414)
+- Database migration `0067` adds `isDefault` to `alert_channels`, `useDefaultChannels` to `alert_rules` (setting existing built-in rules with no explicit channels to use default channels) and an index on `alert_events`; it runs on start.
 
 ## Upgrading to v2.11.1
 

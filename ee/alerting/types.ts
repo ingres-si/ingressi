@@ -196,6 +196,8 @@ export type AlertChannelView = {
   name: string;
   type: ChannelType;
   enabled: boolean;
+  /** Default channels are automatically notified by rules with useDefaultChannels enabled. */
+  isDefault: boolean;
   config: ChannelConfigView;
   lastDeliveryAt: string | null;
   lastDeliveryError: string | null;
@@ -212,6 +214,8 @@ export type AlertRuleView = {
   enabled: boolean;
   params: Record<string, unknown>;
   channelIds: number[];
+  /** When true, notifies every enabled default channel instead of channelIds. */
+  useDefaultChannels: boolean;
   cooldownMinutes: number;
   notifyOnResolve: boolean;
   explain: boolean;

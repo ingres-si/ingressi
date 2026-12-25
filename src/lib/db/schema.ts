@@ -107,3 +107,4 @@ export const sharedRuntimeEntries = tables.sharedRuntimeEntries;
 export const monetizationPayments = tables.monetizationPayments;
 export const monetizationAnswerCredits = tables.monetizationAnswerCredits;
 export const monetizationX402Payments = tables.monetizationX402Payments;
+export const configVariables = tables.configVariables;

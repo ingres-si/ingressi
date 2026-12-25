@@ -32,7 +32,11 @@ import {
 import { withSettingsUpdateLock } from "@/src/lib/settings-update-lock";
 import { undoSettingsCaddyRejects } from "@/src/lib/settings-rollback";
 import { assertSettingsWriteAllowed } from "@/src/lib/access-scope";
+import { DEFAULT_ACME_KEY_TYPE, isAcmeKeyType } from "@/src/lib/acme-key-types";
 import { ApiClientError } from "@/src/lib/api-errors";
+import { parseRedactionListInput } from "@/src/lib/log-redaction";
+import { SettingsValidationError, validateSettingsGroup } from "@/src/lib/settings-validation";
+import type { LoggingSettings } from "@/src/lib/settings";
 import { normalizeRateLimitSettings } from "@/src/lib/caddy-rate-limit";
 import { normalizeProxyProtocolRanges } from "@/src/lib/proxy-protocol";
 import { CaddyApplyError } from "@/src/lib/caddy-apply-error";
@@ -109,7 +113,7 @@ async function updateGeneralSettingsActionUnlocked(_prevState: ActionResult | nu
 async function updateAcmeSettingsActionUnlocked(_prevState: ActionResult | null, formData: FormData): Promise<ActionResult> {
   try {
     const session = await requirePermission("settings:write");
-    assertSettingsWriteAllowed(session.access, "acme", [formData.get("caUrl"), formData.get("caRootPem")]);
+    assertSettingsWriteAllowed(session.access, "acme", [formData.get("caUrl"), formData.get("caRootPem"), formData.get("keyType")]);
     const mode = await getInstanceMode();
     const overrideEnabled = formData.get("overrideEnabled") === "on";
     if (mode === "slave" && !overrideEnabled) {
@@ -129,6 +133,10 @@ async function updateAcmeSettingsActionUnlocked(_prevState: ActionResult | null,
 
     const caUrl = formData.get("caUrl") ? String(formData.get("caUrl")).trim() : "";
     const caRootPem = formData.get("caRootPem") ? String(formData.get("caRootPem")).trim() : "";
+    const keyType = formData.get("keyType") ? String(formData.get("keyType")) : DEFAULT_ACME_KEY_TYPE;
+    if (!isAcmeKeyType(keyType)) {
+      return { success: false, message: "Unknown certificate key type." };
+    }
 
     if (caUrl) {
       let parsed: URL;
@@ -144,7 +152,9 @@ async function updateAcmeSettingsActionUnlocked(_prevState: ActionResult | null,
 
     await saveAcmeSettings({
       caUrl: caUrl.length > 0 ? caUrl : undefined,
-      caRootPem: caRootPem.length > 0 ? caRootPem : undefined
+      caRootPem: caRootPem.length > 0 ? caRootPem : undefined,
+      // The default is not stored, so it follows Ingressi's default if that changes.
+      keyType: keyType === DEFAULT_ACME_KEY_TYPE ? undefined : keyType
     });
 
     try {
@@ -505,10 +515,28 @@ async function updateLoggingSettingsActionUnlocked(_prevState: ActionResult | nu
       return { success: false, message: "Invalid log format. Must be 'json' or 'console'" };
     }
 
-    await saveLoggingSettings({
+    const payload: LoggingSettings = {
       enabled,
-      format: format as "json" | "console"
-    });
+      format: format as "json" | "console",
+    };
+    if (formData.has("redactedHeaders")) {
+      payload.redacted_headers = parseRedactionListInput(String(formData.get("redactedHeaders") ?? ""));
+    }
+    if (formData.has("redactedQueryParams")) {
+      payload.redacted_query_params = parseRedactionListInput(String(formData.get("redactedQueryParams") ?? ""));
+    }
+
+    let validated: LoggingSettings;
+    try {
+      validated = validateSettingsGroup("logging", payload) as LoggingSettings;
+    } catch (error) {
+      if (error instanceof SettingsValidationError) {
+        return { success: false, message: error.message };
+      }
+      throw error;
+    }
+
+    await saveLoggingSettings(validated);
 
     // Apply config to enable/disable logging
     try {

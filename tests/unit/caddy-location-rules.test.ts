@@ -7,7 +7,8 @@ import { describe, it, expect, vi } from 'vitest';
 // Undo the global mock so we can import the real function
 vi.unmock('@/src/lib/caddy');
 
-import { buildLocationReverseProxy } from '@/src/lib/caddy';
+import { buildLocationReverseProxy, buildLocationRouteHandlers } from '@/src/lib/caddy';
+import { emptyVariableStore } from '@/src/lib/config-variables-resolve';
 
 describe('buildLocationReverseProxy', () => {
   it('builds basic HTTP reverse proxy with single upstream', () => {
@@ -239,6 +240,105 @@ describe('buildLocationReverseProxy', () => {
       expect(reverseProxyHandler.health_checks).toEqual({
         active: { uri: '/health', port: 8081, interval: '30s', timeout: '5s', expect_status: 200 },
         passive: { fail_duration: '30s', max_fails: 5, unhealthy_status: [500, 502, 503] },
+      });
+    });
+  });
+
+  describe('buildLocationRouteHandlers', () => {
+    const baseHostProxy: Record<string, unknown> = {
+      handler: 'reverse_proxy',
+      upstreams: [{ dial: 'main:8080' }],
+      transport: { protocol: 'http', tls: { server_name: 'main.internal' } },
+      load_balancing: { selection_policy: { policy: 'round_robin' } },
+    };
+
+    it('clones the base host proxy when inherit_upstreams is true and merges headers', () => {
+      const { safePath, handlers } = buildLocationRouteHandlers(
+        {
+          path: '/v1/*',
+          inherit_upstreams: true,
+          upstreams: [],
+          strip_prefix: '/v1',
+          headers: {
+            request: { set: { 'X-Scope': 'path' }, remove: ['X-Drop'] },
+            response: { set: { 'X-Resp': 'path' }, remove: ['X-Host-Only'] },
+          },
+        },
+        baseHostProxy,
+        {
+          request: { set: { 'X-Scope': 'host', 'X-Drop': '1', 'X-Keep': 'yes' } },
+          response: { set: { 'X-Resp': 'host', 'X-Host-Only': 'bye', 'X-Resp-Keep': 'ok' } },
+        },
+        {
+          skipHttpsValidation: false,
+          preserveHostHeader: true,
+          variables: emptyVariableStore(),
+          context: 'test host',
+        }
+      );
+
+      expect(safePath).toBe('/v1/*');
+      expect(handlers).toHaveLength(3);
+      // 1. strip_path_prefix runs before response headers and proxy
+      expect(handlers[0]).toEqual({ handler: 'rewrite', strip_path_prefix: '/v1' });
+      // 2. merged response headers emit a single deferred handler where path wins
+      expect(handlers[1]).toEqual({
+        handler: 'headers',
+        response: {
+          set: { 'X-Resp': ['path'], 'X-Resp-Keep': ['ok'] },
+          delete: ['X-Host-Only'],
+          deferred: true,
+        },
+      });
+      // 3. inherited reverse proxy keeps transport + lb and applies merged request headers
+      expect(handlers[2]).toEqual({
+        handler: 'reverse_proxy',
+        upstreams: [{ dial: 'main:8080' }],
+        transport: { protocol: 'http', tls: { server_name: 'main.internal' } },
+        load_balancing: { selection_policy: { policy: 'round_robin' } },
+        headers: {
+          request: {
+            set: { Host: ['{http.request.host}'], 'X-Scope': ['path'], 'X-Keep': ['yes'] },
+            delete: ['X-Drop'],
+          },
+        },
+      });
+    });
+
+    it('uses rule upstreams when inherit_upstreams is false and resolves variables/secrets', () => {
+      const { handlers } = buildLocationRouteHandlers(
+        {
+          path: '/api/*',
+          upstreams: ['api:9000'],
+          headers: {
+            request: { set: { Authorization: 'Bearer {{secret.API_TOKEN}}', 'X-Env': '{{var.ENV}}' } },
+          },
+        },
+        baseHostProxy,
+        null,
+        {
+          skipHttpsValidation: false,
+          preserveHostHeader: false,
+          variables: {
+            vars: new Map([['ENV', 'prod']]),
+            secrets: new Map([['API_TOKEN', 'secret-val']]),
+          },
+          context: 'test host',
+        }
+      );
+
+      expect(handlers).toHaveLength(1);
+      expect(handlers[0]).toEqual({
+        handler: 'reverse_proxy',
+        upstreams: [{ dial: 'api:9000' }],
+        headers: {
+          request: {
+            set: {
+              Authorization: ['Bearer secret-val'],
+              'X-Env': ['prod'],
+            },
+          },
+        },
       });
     });
   });

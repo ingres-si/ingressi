@@ -13,9 +13,9 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   const settings = await getMcpSettings();
   if (!settings.enabled) return new NextResponse("Not found", { status: 404 });
-  return NextResponse.json(authorizationServerMetadata(), {
+  return NextResponse.json(authorizationServerMetadata(settings), {
     headers: {
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": "no-store",
       "Access-Control-Allow-Origin": "*",
       "X-Content-Type-Options": "nosniff",
     },

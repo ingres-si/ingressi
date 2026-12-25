@@ -326,4 +326,17 @@ describe("the MCP endpoint", () => {
     const tool = await call(body("tools/call", 23, { name: "no_such_tool", arguments: {} }), { token: accessToken });
     expect(tool.body.error.code).toBe(-32602);
   });
+
+  it("requires analytics:read for list_security_events and refuses waf:read alone", async () => {
+    const wafOnly = await token(["waf:read"]);
+    const { response, body: result } = await call(
+      body("tools/call", 24, { name: "list_security_events", arguments: {} }),
+      { token: wafOnly }
+    );
+    expect(response.status).toBe(403);
+    const header = response.headers.get("www-authenticate") ?? "";
+    expect(header).toContain('error="insufficient_scope"');
+    expect(header).toContain("analytics:read");
+    expect(result.error.code).toBe(-32003);
+  });
 });

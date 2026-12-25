@@ -6,7 +6,6 @@
  * marker a dismissed or muted alert carries, and undoing either.
  */
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { BellOff } from "lucide-react";
 import { AppDialog } from "@/components/ui/AppDialog";
@@ -46,7 +45,6 @@ function useWhen(now: number): (iso: string) => string {
 }
 
 export function SilenceDialog({ open, target, onClose }: { open: boolean; target: SilenceTarget | null; onClose: () => void }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [wholeRule, setWholeRule] = useState(false);
   const [choice, setChoice] = useState<Choice>(target?.kind === "mute" ? 60 : "resolve");
@@ -68,23 +66,26 @@ export function SilenceDialog({ open, target, onClose }: { open: boolean; target
     if (checked && choice === "resolve") setChoice(60);
   }
 
-  function submit() {
-    if (!target) return;
+  async function submit() {
+    if (!target || pending) return;
     setError(null);
     startTransition(async () => {
-      const result = await silenceAlertAction({
-        ruleId: rule.id,
-        ...(muting || target.kind !== "dismiss" ? {} : { subjectKey: target.alert.subjectKey }),
-        ...(choice === "resolve" ? {} : { durationMinutes: choice }),
-        ...(note.trim() ? { note: note.trim() } : {}),
-      });
-      if (!result.ok) {
-        setError(result.error);
-        return;
+      try {
+        const result = await silenceAlertAction({
+          ruleId: rule.id,
+          ...(muting || target.kind !== "dismiss" ? {} : { subjectKey: target.alert.subjectKey }),
+          ...(choice === "resolve" ? {} : { durationMinutes: choice }),
+          ...(note.trim() ? { note: note.trim() } : {}),
+        });
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        toast.success(muting ? "Rule muted" : "Alert dismissed");
+        onClose();
+      } catch {
+        setError("Could not save the change. Check the server connection and try again.");
       }
-      toast.success(muting ? "Rule muted" : "Alert dismissed");
-      onClose();
-      router.refresh();
     });
   }
 
@@ -162,14 +163,16 @@ export function SilenceDialog({ open, target, onClose }: { open: boolean; target
 
 /** Undoes a dismissal or mute. */
 export function useEndSilence(): { end: (silence: AlertSilenceView) => void; pending: boolean } {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   function end(silence: AlertSilenceView) {
     startTransition(async () => {
-      const result = await endAlertSilenceAction(silence.id);
-      if (result.ok) toast.success(silence.kind === "mute" ? "Rule unmuted" : "Dismissal undone");
-      else toast.error(result.error);
-      router.refresh();
+      try {
+        const result = await endAlertSilenceAction(silence.id);
+        if (result.ok) toast.success(silence.kind === "mute" ? "Rule unmuted" : "Dismissal undone");
+        else toast.error(result.error);
+      } catch {
+        toast.error("Could not update the alert. Check the server connection and try again.");
+      }
     });
   }
   return { end, pending };

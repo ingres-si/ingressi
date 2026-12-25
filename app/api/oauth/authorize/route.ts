@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth, checkSameOrigin } from "@/src/lib/auth";
+import { mfaEnrolmentRequired } from "@/src/lib/mfa";
 import { getUserById } from "@/src/lib/models/user";
 import { accessForUser } from "@/ee/custom-roles/access";
 import { logAuditEvent } from "@/src/lib/audit";
@@ -10,10 +11,30 @@ import {
 } from "@/src/lib/mcp/authorize";
 import { getMcpSettings } from "@/src/lib/mcp/config";
 import { createAuthorizationCode, saveConsent } from "@/src/lib/mcp/oauth";
+import { readBoundedBytes } from "@/src/lib/mcp/oauth-http";
 import { scopeString } from "@/src/lib/mcp/scopes";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store",
+  Pragma: "no-cache",
+  "X-Content-Type-Options": "nosniff",
+};
+
+function consentJson(body: Record<string, unknown>, status: number): NextResponse {
+  return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
+}
+
+function consentRedirect(request: NextRequest, url: string): NextResponse {
+  // The consent form submits via fetch with Accept: application/json so the
+  // dashboard's `form-action 'self'` CSP does not block cross-origin callbacks.
+  if ((request.headers.get("accept") ?? "").includes("application/json")) {
+    return consentJson({ redirectTo: url }, 200);
+  }
+  return NextResponse.redirect(url, { status: 303, headers: NO_STORE_HEADERS });
+}
 
 /**
  * The consent decision. The form only carries the authorization request
@@ -22,20 +43,26 @@ export const dynamic = "force-dynamic";
  */
 export async function POST(request: NextRequest) {
   const settings = await getMcpSettings();
-  if (!settings.enabled) return new NextResponse("Not found", { status: 404 });
+  if (!settings.enabled) return new NextResponse("Not found", { status: 404, headers: NO_STORE_HEADERS });
 
   // A form POST from the consent page: the session cookie decides who
   // approves, and the Origin check stops another site from posting one.
   const csrf = checkSameOrigin(request);
-  if (csrf) return csrf;
+  if (csrf) {
+    csrf.headers.set("Cache-Control", "no-store");
+    return csrf;
+  }
 
   const session = await auth();
   if (!session?.user?.id) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return consentJson({ error: "Unauthorized" }, 401);
   }
   const user = await getUserById(Number(session.user.id));
   if (!user || user.status !== "active") {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return consentJson({ error: "Unauthorized" }, 401);
+  }
+  if (await mfaEnrolmentRequired(user.id)) {
+    return consentJson({ error: "Set up multi-factor authentication to continue" }, 403);
   }
   const access = await accessForUser({
     id: user.id,
@@ -43,20 +70,42 @@ export async function POST(request: NextRequest) {
     customRoleId: user.customRoleId ?? null,
   });
 
-  const length = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(length) && length > 32_000) {
-    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
-  }
-  let form: FormData;
+  let rawBytes: Uint8Array;
   try {
-    form = await request.formData();
+    rawBytes = await readBoundedBytes(request, 32_000);
   } catch {
-    return NextResponse.json({ error: "Invalid form body" }, { status: 400 });
+    return consentJson({ error: "Request body too large" }, 413);
   }
-  const field = (name: string): string | null => {
-    const value = form.get(name);
-    return typeof value === "string" && value !== "" ? value : null;
-  };
+
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  let field: (name: string) => string | null;
+  if (contentType.startsWith("application/x-www-form-urlencoded")) {
+    const formParams = new URLSearchParams(new TextDecoder("utf-8", { fatal: false }).decode(rawBytes));
+    const seen = new Set<string>();
+    for (const key of formParams.keys()) {
+      if (seen.has(key)) {
+        return consentJson({ error: "invalid_request", error_description: `Duplicate parameter: ${key.slice(0, 40)}` }, 400);
+      }
+      seen.add(key);
+    }
+    field = (name) => {
+      const value = formParams.get(name);
+      return typeof value === "string" && value !== "" ? value : null;
+    };
+  } else {
+    let form: FormData;
+    try {
+      const buffer = new ArrayBuffer(rawBytes.byteLength);
+      new Uint8Array(buffer).set(rawBytes);
+      form = await new Response(buffer, { headers: request.headers }).formData();
+    } catch {
+      return consentJson({ error: "Invalid form body" }, 400);
+    }
+    field = (name) => {
+      const value = form.get(name);
+      return typeof value === "string" && value !== "" ? value : null;
+    };
+  }
 
   const params = new URLSearchParams();
   for (const name of [
@@ -79,9 +128,9 @@ export async function POST(request: NextRequest) {
   if (!parsed.ok) {
     if (parsed.fatal) {
       // Nothing trustworthy to redirect to.
-      return NextResponse.json({ error: parsed.error, error_description: parsed.description }, { status: 400 });
+      return consentJson({ error: parsed.error, error_description: parsed.description }, 400);
     }
-    return NextResponse.redirect(authorizationErrorRedirect(parsed), 303);
+    return consentRedirect(request, authorizationErrorRedirect(parsed));
   }
 
   const authorization = parsed.request;
@@ -94,13 +143,13 @@ export async function POST(request: NextRequest) {
       summary: `MCP authorization denied for ${authorization.clientName}`,
       data: { clientId: authorization.clientId, scopes: authorization.scopes },
     });
-    return NextResponse.redirect(
+    return consentRedirect(
+      request,
       buildRedirect(authorization.redirectUri, {
         state: authorization.state,
         error: "access_denied",
         errorDescription: "The user denied the request",
-      }),
-      303
+      })
     );
   }
 
@@ -121,8 +170,8 @@ export async function POST(request: NextRequest) {
     data: { clientId: authorization.clientId, scopes: authorization.scopes, resource: authorization.resource },
   });
 
-  return NextResponse.redirect(
-    buildRedirect(authorization.redirectUri, { state: authorization.state, code }),
-    303
+  return consentRedirect(
+    request,
+    buildRedirect(authorization.redirectUri, { state: authorization.state, code })
   );
 }

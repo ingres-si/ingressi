@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, useTransition } from "react";
 import { BellOff, ChevronRight, CircleAlert, CircleCheck, Info, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/EmptyState";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { cn } from "@/lib/utils";
 import type { AttentionItem, AttentionSeverity, AttentionView } from "@/src/lib/attention/types";
@@ -142,6 +141,8 @@ export function AttentionSection({
   const silent = attention.sources.filter((source) => source.status !== "ok" && !exclude.includes(source.id));
   const count = attention.truncated && listed.length === attention.items.length ? `${items.length}+` : items.length;
   const unsent = attention.notifying === false && items.some((item) => item.issue);
+  // Empty, the card is only its title row: the heading already says what the list is for.
+  const empty = items.length === 0;
 
   function dismiss(item: AttentionItem) {
     if (!item.issue) return;
@@ -181,7 +182,23 @@ export function AttentionSection({
   return (
     <SectionCard
       title="Needs attention"
-      count={items.length > 0 ? count : null}
+      count={empty ? null : count}
+      description={
+        empty ? (
+          // Not "all clear" while a source did not answer: the footer says which.
+          <span className="inline-flex items-center gap-1.5" data-testid="attention-empty">
+            {silent.length > 0 ? (
+              "None found"
+            ) : (
+              <>
+                <CircleCheck aria-hidden="true" className="h-3.5 w-3.5 text-ok" />
+                All clear
+              </>
+            )}
+          </span>
+        ) : undefined
+      }
+      divided={!empty || Boolean(undoable || error)}
       link={alertsHref ? { label: "Alerts", href: alertsHref } : undefined}
       className="max-md:[&>div:first-child]:px-3.5 max-md:[&>div:first-child]:py-2.5"
       footer={
@@ -208,7 +225,7 @@ export function AttentionSection({
       }
     >
       {undoable && (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panel2 px-3.5 py-2 text-[13px] md:px-[18px]">
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panel2 last:border-b-0 px-3.5 py-2 text-[13px] md:px-[18px]">
           <span className="min-w-0 flex-1 text-muted-foreground">Dismissed for everyone until it resolves. It stays on the Alerts page.</span>
           <Button type="button" variant="link" size="sm" className="h-auto p-0 text-[13px]" disabled={pending} onClick={undo}>
             Undo
@@ -219,13 +236,11 @@ export function AttentionSection({
         </div>
       )}
       {error && (
-        <div role="alert" className="border-b border-line px-3.5 py-2 text-[13px] text-bad md:px-[18px]">
+        <div role="alert" className="border-b border-line last:border-b-0 px-3.5 py-2 text-[13px] text-bad md:px-[18px]">
           {error}
         </div>
       )}
-      {items.length === 0 ? (
-        <EmptyState compact icon={CircleCheck} title="Nothing needs attention right now" className="px-[18px]" />
-      ) : (
+      {!empty && (
         <ul className="m-0 list-none p-0" data-testid="attention-list">
           {items.map((item) => (
             <AttentionRow

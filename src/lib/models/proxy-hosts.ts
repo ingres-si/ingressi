@@ -37,6 +37,15 @@ import { applyOrUndo, caddyAcceptedLastApply } from "../rejected-apply";
 import { assertAttachableAccessList, assertPathAccessListsExist } from "./access-lists";
 import { revokeForwardAuthSessionsOfDeletedHosts } from "./forward-auth";
 import { asc, containsText, desc, first } from "@/src/lib/db/ops";
+import {
+  normalizeProxyHeadersConfig,
+  readStoredProxyHeadersConfig,
+  type ProxyHeadersConfig,
+} from "../caddy-headers";
+import {
+  assertProxyHostVariableRefsValid,
+  extractHostMetaVariableRefs,
+} from "./config-variables";
 
 export type { ProxyHostRateLimit } from "../rate-limit-rules";
 
@@ -128,22 +137,31 @@ export type RewriteConfig = {
 
 export type LocationRule = {
   path: string;      // Caddy path pattern, e.g. "/ws/*", "/api/*"
-  upstreams: string[]; // e.g. ["backend:8080", "backend2:8080"]
+  inheritUpstreams: boolean; // true = route to the host's main upstreams
+  upstreams: string[]; // e.g. ["backend:8080", "backend2:8080"] (empty when inheritUpstreams is true)
   loadBalancer: LoadBalancerConfig | null; // optional per-rule load balancing / health checks
+  stripPrefix: string | null; // optional path prefix stripped before forwarding, e.g. "/api"
+  headers: ProxyHeadersConfig | null; // optional per-path request/response headers
 };
 
 export type LocationRuleInput = {
   path: string;
-  upstreams: string[];
+  inheritUpstreams?: boolean;
+  upstreams?: string[];
   loadBalancer?: LoadBalancerInput | null;
+  stripPrefix?: string | null;
+  headers?: ProxyHeadersConfig | null;
 };
 
 // Stored (meta JSON) shape of a location rule. The load balancer is held in the
 // same snake_case meta shape used for the host-level load balancer.
 export type LocationRuleMeta = {
   path: string;
+  inherit_upstreams?: boolean;
   upstreams: string[];
   load_balancer?: LoadBalancerMeta;
+  strip_prefix?: string;
+  headers?: ProxyHeadersConfig;
 };
 
 export const PATH_BLOCK_STATUS_CODES = [400, 401, 403, 404, 410, 418, 451, 500, 502, 503] as const;
@@ -639,6 +657,7 @@ type ProxyHostMeta = {
   path_rewrites?: PathRewriteRule[];
   error_pages?: ErrorPageRule[];
   rate_limit?: ProxyHostRateLimit;
+  headers?: ProxyHeadersConfig;
 };
 
 export type ProxyHost = {
@@ -651,7 +670,6 @@ export type ProxyHost = {
   sslForced: boolean;
   hstsEnabled: boolean;
   hstsSubdomains: boolean;
-  allowWebsocket: boolean;
   preserveHostHeader: boolean;
   skipHttpsHostnameValidation: boolean;
   enabled: boolean;
@@ -680,6 +698,8 @@ export type ProxyHost = {
   errorPages: ErrorPageRule[];
   /** Per-host rate limiting; null inherits the global defaults. */
   rateLimit: ProxyHostRateLimit | null;
+  /** Host-level request/response header rules (issue #430). */
+  headers: ProxyHeadersConfig | null;
   /** Free-form tags (src/lib/host-tags.ts); a custom role can be scoped to them. */
   tags: string[];
 };
@@ -693,7 +713,6 @@ export type ProxyHostInput = {
   sslForced?: boolean;
   hstsEnabled?: boolean;
   hstsSubdomains?: boolean;
-  allowWebsocket?: boolean;
   preserveHostHeader?: boolean;
   skipHttpsHostnameValidation?: boolean;
   enabled?: boolean;
@@ -720,6 +739,8 @@ export type ProxyHostInput = {
   errorPages?: ErrorPageRule[] | null;
   /** Per-host rate limiting; null removes it, so the host inherits the global defaults. */
   rateLimit?: ProxyHostRateLimitInput | null;
+  /** Host-level request/response header rules (issue #430); null removes them. */
+  headers?: ProxyHeadersConfig | null;
   /** Free-form tags; an array of strings (or a comma-separated string). */
   tags?: string[] | null;
 };
@@ -1163,6 +1184,10 @@ function serializeMeta(meta: ProxyHostMeta | null | undefined) {
     normalized.rate_limit = meta.rate_limit;
   }
 
+  if (meta.headers) {
+    normalized.headers = meta.headers;
+  }
+
   return Object.keys(normalized).length > 0 ? JSON.stringify(normalized) : null;
 }
 
@@ -1327,24 +1352,32 @@ export function sanitizeErrorPageRules(value: unknown): ErrorPageRule[] {
   return valid;
 }
 
-// Extract a validated { path, upstreams } pair from a raw location-rule item,
-// or null if it is malformed. Shared by the meta and input sanitizers below.
-function parseLocationRuleBase(item: unknown): { path: string; upstreams: string[] } | null {
-  if (
-    item &&
-    typeof item === "object" &&
-    typeof (item as { path?: unknown }).path === "string" &&
-    (item as { path: string }).path.trim() &&
-    Array.isArray((item as { upstreams?: unknown }).upstreams)
-  ) {
-    const upstreams = ((item as { upstreams: unknown[] }).upstreams)
-      .filter((u): u is string => typeof u === "string" && Boolean(u.trim()))
-      .map((u) => u.trim());
-    if (upstreams.length > 0) {
-      return { path: (item as { path: string }).path.trim(), upstreams };
-    }
+function normalizeStripPrefix(raw: unknown, label: string): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") {
+    throw new ApiValidationError(`${label} must be a string`);
   }
-  return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith("/") || trimmed.length < 2 || trimmed.length > 1024) {
+    throw new ApiValidationError(
+      `${label} must start with "/" and be between 2 and 1024 characters (for example "/api")`
+    );
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\s\u0000-\u001f\u007f{}]/.test(trimmed)) {
+    throw new ApiValidationError(`${label} cannot contain spaces, control characters, or Caddy placeholders`);
+  }
+  return trimmed;
+}
+
+function readStoredStripPrefix(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    return normalizeStripPrefix(raw, "stripPrefix");
+  } catch {
+    return null;
+  }
 }
 
 // Sanitize location rules read from stored meta (snake_case load_balancer).
@@ -1352,11 +1385,37 @@ function sanitizeLocationRuleMetas(value: unknown): LocationRuleMeta[] {
   if (!Array.isArray(value)) return [];
   const valid: LocationRuleMeta[] = [];
   for (const item of value) {
-    const base = parseLocationRuleBase(item);
-    if (!base) continue;
-    const rule: LocationRuleMeta = base;
-    const lb = sanitizeLoadBalancerMeta((item as { load_balancer?: LoadBalancerMeta }).load_balancer);
-    if (lb) rule.load_balancer = lb;
+    if (!item || typeof item !== "object") continue;
+    const raw = item as {
+      path?: unknown;
+      inherit_upstreams?: unknown;
+      upstreams?: unknown;
+      load_balancer?: LoadBalancerMeta;
+      strip_prefix?: unknown;
+      headers?: unknown;
+    };
+    if (typeof raw.path !== "string" || !raw.path.trim()) continue;
+    const path = raw.path.trim();
+    const inheritUpstreams = Boolean(raw.inherit_upstreams);
+    const upstreams = Array.isArray(raw.upstreams)
+      ? raw.upstreams.filter((u): u is string => typeof u === "string" && Boolean(u.trim())).map((u) => u.trim())
+      : [];
+    if (!inheritUpstreams && upstreams.length === 0) continue;
+
+    const rule: LocationRuleMeta = {
+      path,
+      upstreams: inheritUpstreams ? [] : upstreams,
+    };
+    if (inheritUpstreams) {
+      rule.inherit_upstreams = true;
+    } else {
+      const lb = sanitizeLoadBalancerMeta(raw.load_balancer);
+      if (lb) rule.load_balancer = lb;
+    }
+    const stripPrefix = readStoredStripPrefix(raw.strip_prefix);
+    if (stripPrefix) rule.strip_prefix = stripPrefix;
+    const headers = readStoredProxyHeadersConfig(raw.headers);
+    if (headers) rule.headers = headers;
     valid.push(rule);
   }
   return valid;
@@ -1365,15 +1424,54 @@ function sanitizeLocationRuleMetas(value: unknown): LocationRuleMeta[] {
 // Normalize location rules supplied as input (camelCase loadBalancer) into the
 // stored meta shape, reusing the host-level load-balancer input normalizer.
 function normalizeLocationRulesInput(value: unknown): LocationRuleMeta[] {
-  if (!Array.isArray(value)) return [];
+  if (value === null || value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new ApiValidationError("locationRules must be an array");
+  }
   const valid: LocationRuleMeta[] = [];
-  for (const item of value) {
-    const base = parseLocationRuleBase(item);
-    if (!base) continue;
-    const rule: LocationRuleMeta = base;
-    const lbInput = (item as { loadBalancer?: LoadBalancerInput | null }).loadBalancer;
-    const lb = normalizeLoadBalancerInput(lbInput ?? null, undefined);
-    if (lb) rule.load_balancer = lb;
+  for (let index = 0; index < value.length; index += 1) {
+    const item = value[index];
+    const label = `locationRules[${index}]`;
+    if (!item || typeof item !== "object") {
+      throw new ApiValidationError(`${label} must be an object`);
+    }
+    const raw = item as {
+      path?: unknown;
+      inheritUpstreams?: unknown;
+      upstreams?: unknown;
+      loadBalancer?: LoadBalancerInput | null;
+      stripPrefix?: unknown;
+      headers?: unknown;
+    };
+    const path = typeof raw.path === "string" ? raw.path.trim() : "";
+    if (!path) {
+      throw new ApiValidationError(`${label}.path is required`);
+    }
+    const inheritUpstreams = Boolean(raw.inheritUpstreams);
+    const upstreams = Array.isArray(raw.upstreams)
+      ? raw.upstreams.filter((u): u is string => typeof u === "string" && Boolean(u.trim())).map((u) => u.trim())
+      : [];
+    if (!inheritUpstreams && upstreams.length === 0) {
+      throw new ApiValidationError(`${label}: provide at least one upstream or set inheritUpstreams to true`);
+    }
+    if (!inheritUpstreams) {
+      upstreams.forEach(validateUpstreamProtocol);
+    }
+
+    const rule: LocationRuleMeta = {
+      path,
+      upstreams: inheritUpstreams ? [] : upstreams,
+    };
+    if (inheritUpstreams) {
+      rule.inherit_upstreams = true;
+    } else {
+      const lb = normalizeLoadBalancerInput(raw.loadBalancer ?? null, undefined);
+      if (lb) rule.load_balancer = lb;
+    }
+    const stripPrefix = normalizeStripPrefix(raw.stripPrefix, `${label}.stripPrefix`);
+    if (stripPrefix) rule.strip_prefix = stripPrefix;
+    const headers = normalizeProxyHeadersConfig(raw.headers, `${label}.headers`);
+    if (headers) rule.headers = headers;
     valid.push(rule);
   }
   return valid;
@@ -1383,8 +1481,11 @@ function hydrateLocationRules(metaRules: LocationRuleMeta[] | undefined): Locati
   if (!metaRules) return [];
   return metaRules.map((rule) => ({
     path: rule.path,
-    upstreams: rule.upstreams,
-    loadBalancer: hydrateLoadBalancer(rule.load_balancer),
+    inheritUpstreams: Boolean(rule.inherit_upstreams),
+    upstreams: rule.inherit_upstreams ? [] : rule.upstreams,
+    loadBalancer: rule.inherit_upstreams ? null : hydrateLoadBalancer(rule.load_balancer),
+    stripPrefix: rule.strip_prefix ?? null,
+    headers: rule.headers ?? null,
   }));
 }
 
@@ -1392,9 +1493,18 @@ function hydrateLocationRules(metaRules: LocationRuleMeta[] | undefined): Locati
 // reconstructing existing meta during an update.
 function dehydrateLocationRules(rules: LocationRule[]): LocationRuleMeta[] {
   return rules.map((rule) => {
-    const meta: LocationRuleMeta = { path: rule.path, upstreams: rule.upstreams };
-    const lb = dehydrateLoadBalancer(rule.loadBalancer);
-    if (lb) meta.load_balancer = lb;
+    const meta: LocationRuleMeta = {
+      path: rule.path,
+      upstreams: rule.inheritUpstreams ? [] : rule.upstreams,
+    };
+    if (rule.inheritUpstreams) {
+      meta.inherit_upstreams = true;
+    } else {
+      const lb = dehydrateLoadBalancer(rule.loadBalancer);
+      if (lb) meta.load_balancer = lb;
+    }
+    if (rule.stripPrefix) meta.strip_prefix = rule.stripPrefix;
+    if (rule.headers) meta.headers = rule.headers;
     return meta;
   });
 }
@@ -1427,6 +1537,7 @@ function parseMeta(value: string | null): ProxyHostMeta {
       path_rewrites: sanitizePathRewrites(parsed.path_rewrites),
       error_pages: sanitizeErrorPageRules(parsed.error_pages),
       rate_limit: readStoredHostRateLimit(parsed.rate_limit) ?? undefined,
+      headers: readStoredProxyHeadersConfig(parsed.headers) ?? undefined,
     };
   } catch (error) {
     console.warn("Failed to parse proxy host meta", error);
@@ -2213,6 +2324,15 @@ function buildMeta(
     }
   }
 
+  if (input.headers !== undefined) {
+    const headers = normalizeProxyHeadersConfig(input.headers, "headers");
+    if (headers) {
+      next.headers = headers;
+    } else {
+      delete next.headers;
+    }
+  }
+
   if (input.rateLimit !== undefined) {
     const rateLimit = input.rateLimit === null ? null : normalizeProxyHostRateLimit(input.rateLimit);
     // Disabled without rules is the same as none: the host inherits the defaults.
@@ -2628,7 +2748,6 @@ function parseProxyHost(row: ProxyHostRow): ProxyHost {
     sslForced: row.sslForced,
     hstsEnabled: row.hstsEnabled,
     hstsSubdomains: row.hstsSubdomains,
-    allowWebsocket: row.allowWebsocket,
     preserveHostHeader: row.preserveHostHeader,
     skipHttpsHostnameValidation: row.skipHttpsHostnameValidation,
     enabled: row.enabled,
@@ -2662,6 +2781,7 @@ function parseProxyHost(row: ProxyHostRow): ProxyHost {
     pathRewrites: meta.path_rewrites ?? [],
     errorPages: meta.error_pages ?? [],
     rateLimit: meta.rate_limit ?? null,
+    headers: meta.headers ?? null,
     tags: parseStoredTags(row.tags),
   };
 }
@@ -2804,6 +2924,9 @@ export async function createProxyHost(rawInput: ProxyHostInput, actorUserId: num
 
   const now = nowIso();
   const meta = buildMeta({}, input, input.waf ? await getWafSettings() : null);
+  if (meta) {
+    await assertProxyHostVariableRefsValid(extractHostMetaVariableRefs(parseMeta(meta)));
+  }
   // The host and its WAF exclusion records are inserted together.
   const record = await appDb.transaction(async (tx) => {
     const [record] = await tx
@@ -2818,7 +2941,6 @@ export async function createProxyHost(rawInput: ProxyHostInput, actorUserId: num
         sslForced: input.sslForced ?? true,
         hstsEnabled: input.hstsEnabled ?? true,
         hstsSubdomains: input.hstsSubdomains ?? false,
-        allowWebsocket: input.allowWebsocket ?? true,
         preserveHostHeader: input.preserveHostHeader ?? true,
         meta,
         skipHttpsHostnameValidation: input.skipHttpsHostnameValidation ?? false,
@@ -2940,8 +3062,18 @@ export async function updateProxyHost(id: number, rawInput: Partial<ProxyHostInp
     ...(existing.pathRewrites && existing.pathRewrites.length > 0 ? { path_rewrites: existing.pathRewrites } : {}),
     ...(existing.errorPages && existing.errorPages.length > 0 ? { error_pages: existing.errorPages } : {}),
     ...(existing.rateLimit ? { rate_limit: existing.rateLimit } : {}),
+    ...(existing.headers ? { headers: existing.headers } : {}),
   };
   const meta = buildMeta(existingMeta, input, input.waf ? await getWafSettings() : null);
+  if (
+    meta &&
+    (input.customPreHandlersJson !== undefined ||
+      input.customReverseProxyJson !== undefined ||
+      input.headers !== undefined ||
+      input.locationRules !== undefined)
+  ) {
+    await assertProxyHostVariableRefsValid(extractHostMetaVariableRefs(parseMeta(meta)));
+  }
   const tags = input.tags !== undefined ? normalizeTags(input.tags) : existing.tags;
   if (
     input.authentik !== undefined ||
@@ -2976,7 +3108,6 @@ export async function updateProxyHost(id: number, rawInput: Partial<ProxyHostInp
       sslForced: input.sslForced ?? existing.sslForced,
       hstsEnabled: input.hstsEnabled ?? existing.hstsEnabled,
       hstsSubdomains: input.hstsSubdomains ?? existing.hstsSubdomains,
-      allowWebsocket: input.allowWebsocket ?? existing.allowWebsocket,
       preserveHostHeader: input.preserveHostHeader ?? existing.preserveHostHeader,
       meta,
       skipHttpsHostnameValidation: input.skipHttpsHostnameValidation ?? existing.skipHttpsHostnameValidation,

@@ -11,8 +11,9 @@ import {
   rateLimitWindowSeconds,
 } from "@/lib/rate-limit-rules";
 import type { SectionId } from "./changes";
-import { addressList, splitList, statusList, type HostForm, type LbForm } from "./model";
+import { addressList, splitList, statusList, type HeadersForm, type HostForm, type LbForm } from "./model";
 import { MAX_BYPASS_SOURCES, normalizeBypassSource } from "@/src/lib/sign-in-bypass";
+import { hasSecretReferences } from "@/lib/config-variables-resolve";
 
 export type FieldError = { message: string; section: SectionId };
 export type FieldErrors = Record<string, FieldError>;
@@ -23,6 +24,86 @@ const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]
 const DURATION = /^(\d+(\.\d+)?(ns|us|µs|ms|s|m|h))+$/;
 const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const CIDR = /^[0-9A-Fa-f:.]+\/\d{1,3}$/;
+const PROTECTED_HEADERS = new Set([
+  "connection",
+  "content-length",
+  "keep-alive",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "x-ingressi-forward-auth-proof",
+  "x-ingressi-proxy-host-id",
+  "x-cpm-forward-auth-proof",
+  "x-cpm-proxy-host-id",
+  "x-ingressi-gate-token",
+]);
+const REQUEST_DATA_PLACEHOLDER = /\{http\.request\.(?:header|cookie)s?\./i;
+
+function hasHeaderControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code === 127 || (code < 32 && code !== 9)) return true;
+  }
+  return false;
+}
+
+function validateHeadersForm(errors: FieldErrors, headers: HeadersForm, idPrefix: string, section: SectionId) {
+  for (const direction of ["req", "res"] as const) {
+    const isResponse = direction === "res";
+    const rows = isResponse ? headers.responseSet : headers.requestSet;
+    const remove = isResponse ? headers.responseRemove : headers.requestRemove;
+    const seen = new Set<string>();
+
+    rows.forEach((row, index) => {
+      const name = row.name.trim();
+      const nameId = `${idPrefix}-${direction}-set-${index}-name`;
+      const valId = `${idPrefix}-${direction}-set-${index}-val`;
+      if (!name) {
+        if (row.value.trim()) errors[nameId] = { message: "Enter a header name.", section };
+        return;
+      }
+      const folded = name.toLowerCase();
+      if (!HEADER_NAME.test(name) || name.length > 128) {
+        errors[nameId] = { message: "Enter a valid HTTP header name.", section };
+      } else if (PROTECTED_HEADERS.has(folded) || (isResponse && folded === "host")) {
+        errors[nameId] = { message: `${name} cannot be set here.`, section };
+      } else if (seen.has(folded)) {
+        errors[nameId] = { message: `${name} is listed more than once.`, section };
+      }
+      seen.add(folded);
+
+      if (hasHeaderControlChar(row.value) || row.value.length > 8192) {
+        errors[valId] = { message: "Invalid header value.", section };
+      } else if (isResponse && REQUEST_DATA_PLACEHOLDER.test(row.value)) {
+        errors[valId] = { message: "Response headers cannot copy request headers or cookies.", section };
+      } else if (isResponse && hasSecretReferences(row.value)) {
+        errors[valId] = { message: "Secrets cannot be used in response headers.", section };
+      }
+    });
+
+    const rmId = `${idPrefix}-${direction}-rm`;
+    for (const rawName of remove) {
+      const name = rawName.trim();
+      if (!name) continue;
+      const folded = name.toLowerCase();
+      if (!HEADER_NAME.test(name) || name.length > 128) {
+        errors[rmId] = { message: `${name} is not a valid HTTP header name.`, section };
+        break;
+      }
+      if (PROTECTED_HEADERS.has(folded) || (isResponse && folded === "host")) {
+        errors[rmId] = { message: `${name} cannot be removed here.`, section };
+        break;
+      }
+      if (seen.has(folded)) {
+        errors[rmId] = { message: `${name} is listed more than once.`, section };
+        break;
+      }
+      seen.add(folded);
+    }
+  }
+}
 
 function isIpv6(value: string): boolean {
   return value.includes(":") && /^[0-9a-f:.]+$/i.test(value) && value.split("::").length <= 2;
@@ -161,8 +242,18 @@ export function validateForm(form: HostForm, context: ValidationContext): FieldE
     const path = rule.path.trim();
     if (!path) errors[`f-route-${index}-path`] = { message: "Enter the path this route matches, such as /api/*.", section: "routing" };
     else if (!path.startsWith("/") && path !== "*") errors[`f-route-${index}-path`] = { message: "A path starts with /.", section: "routing" };
-    checkUpstreams(errors, rule.upstreams, (upstream) => `f-route-${index}-up-${upstream}`, "routing", true);
-    validateLb(errors, rule.lb, `f-route-${index}-lb`, "routing");
+    if (!rule.inheritUpstreams) {
+      checkUpstreams(errors, rule.upstreams, (upstream) => `f-route-${index}-up-${upstream}`, "routing", true);
+      validateLb(errors, rule.lb, `f-route-${index}-lb`, "routing");
+    }
+    const strip = rule.stripPrefix.trim();
+    if (strip) {
+      // eslint-disable-next-line no-control-regex
+      if (!strip.startsWith("/") || strip.length < 2 || strip.length > 1024 || /[\s\u0000-\u001f\u007f{}]/.test(strip)) {
+        errors[`f-route-${index}-strip`] = { message: "Enter a prefix starting with /, such as /api (no spaces or { }).", section: "routing" };
+      }
+    }
+    validateHeadersForm(errors, rule.headers, `f-route-${index}-hdr`, "routing");
   });
 
   // Security
@@ -265,6 +356,9 @@ export function validateForm(form: HostForm, context: ValidationContext): FieldE
     if (rule.accessListId === null) errors[`f-pl-${index}-list`] = { message: "Choose an access list, or remove the row.", section: "access" };
   });
 
+  // Headers
+  validateHeadersForm(errors, form.headers, "f-host-hdr", "headers");
+
   // Advanced
   form.redirects.forEach((rule, index) => {
     if (!rule.from.trim()) errors[`f-rd-${index}-from`] = { message: "Enter the path to redirect.", section: "advanced" };
@@ -317,6 +411,11 @@ export function fieldOfServerError(message: string, nameSection: SectionId): { i
     [/forward auth|users:read|groups:read/i, "f-sign-in-who", "access"],
     [/mTLS|client certificate|mtls role/i, "f-mtls", "access"],
     [/access list/i, "f-access-list", "access"],
+    [/locationRules\[(\d+)\]\.stripPrefix/, "f-route-$1-strip", "routing"],
+    [/locationRules\[(\d+)\]\.headers/, "f-route-$1-path", "routing"],
+    [/locationRules\[(\d+)\]/, "f-route-$1-path", "routing"],
+    [/^headers\./, "host-headers", "headers"],
+    [/variable|secret placeholder|unknown secret/i, "host-headers", "headers"],
     [/custom Caddy JSON|custom_reverse_proxy|reverse_proxy/i, "f-reverse-proxy", "advanced"],
     [/pre[_ -]?handlers?/i, "f-pre-handlers", "advanced"],
     [/wildcard domain|domain/i, "f-domains", "routing"],

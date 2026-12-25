@@ -65,7 +65,6 @@ function routing(host: ProxyHost): string {
   if (lb && host.upstreams.length > 1) parts.push(`${POLICY_LABELS[lb.policy] ?? lb.policy} load balancing`);
   const checks = lb && (lb.activeHealthCheck?.enabled || lb.passiveHealthCheck?.enabled);
   parts.push(checks ? "health checks on" : "no health checks");
-  parts.push(host.allowWebsocket ? "WebSockets on" : "WebSockets off");
   if (host.locationRules.length > 0) parts.push(plural(host.locationRules.length, "path route"));
   return parts.join(" · ");
 }
@@ -112,10 +111,22 @@ function certificate(cert: HostCertificate, host: ProxyHost): string {
   return parts.join(" · ");
 }
 
+function headerRuleCount(headers: ProxyHost["headers"]): number {
+  if (!headers) return 0;
+  return (
+    Object.keys(headers.request?.set ?? {}).length +
+    (headers.request?.remove?.length ?? 0) +
+    Object.keys(headers.response?.set ?? {}).length +
+    (headers.response?.remove?.length ?? 0)
+  );
+}
+
 function headers(host: ProxyHost): string {
   const parts: string[] = [];
   parts.push(host.hstsEnabled ? (host.hstsSubdomains ? "HSTS on, with subdomains" : "HSTS on") : "HSTS off");
   parts.push(host.preserveHostHeader ? "Host header passed through" : "Host header set to the upstream");
+  const customCount = headerRuleCount(host.headers);
+  if (customCount > 0) parts.push(plural(customCount, "header rule"));
   return parts.join(" · ");
 }
 

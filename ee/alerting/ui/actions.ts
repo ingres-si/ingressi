@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { requirePermission, type PermissionSession } from "@/src/lib/auth";
 import { ApiClientError } from "@/src/lib/api-errors";
 import { createAlertChannel, deleteAlertChannel, updateAlertChannel } from "@/ee/alerting/channels";
-import { createAlertRule, deleteAlertRule, updateAlertRule } from "@/ee/alerting/rules";
+import { bulkUpdateAlertRules, createAlertRule, deleteAlertRule, updateAlertRule, type BulkAlertRuleOperation } from "@/ee/alerting/rules";
 import { createAlertSilence, deleteAlertSilence } from "@/ee/alerting/silences";
 import { testAlertChannel, testAlertChannelDraft } from "@/ee/alerting/test-channel";
 import { clearAiSettings, saveAiSettings } from "@/ee/ai/settings";
@@ -43,6 +43,12 @@ export async function saveAlertChannelAction(id: number | null, input: unknown):
 export async function setAlertChannelEnabledAction(id: number, enabled: boolean): Promise<AlertActionResult> {
   return run(await requirePermission("alerts:write"), async (userId) => {
     await updateAlertChannel(id, { enabled }, userId);
+  });
+}
+
+export async function setAlertChannelDefaultAction(id: number, isDefault: boolean): Promise<AlertActionResult> {
+  return run(await requirePermission("alerts:write"), async (userId) => {
+    await updateAlertChannel(id, { isDefault }, userId);
   });
 }
 
@@ -89,6 +95,16 @@ export async function setAlertRuleEnabledAction(id: number, enabled: boolean): P
 
 export async function deleteAlertRuleAction(id: number): Promise<AlertActionResult> {
   return run(await requirePermission("alerts:write"), (userId) => deleteAlertRule(id, userId));
+}
+
+export async function bulkAlertRulesAction(ids: number[], operation: BulkAlertRuleOperation): Promise<AlertActionResult> {
+  return run(await requirePermission("alerts:write"), async (userId) => {
+    const { updated } = await bulkUpdateAlertRules(ids, operation, userId);
+    const noun = updated === 1 ? "rule" : "rules";
+    if (operation.type === "enable") return `Enabled ${updated} ${noun}`;
+    if (operation.type === "disable") return `Disabled ${updated} ${noun}`;
+    return operation.useDefaultChannels ? `Set ${updated} ${noun} to default channels` : `Updated channels on ${updated} ${noun}`;
+  });
 }
 
 /** Dismisses an alert or mutes a rule ({ ruleId, subjectKey?, durationMinutes?, note? }). */

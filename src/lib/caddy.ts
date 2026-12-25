@@ -24,6 +24,7 @@ import {
   sortRoutesByHostPriority,
   sortTlsPoliciesBySniPriority,
 } from "./host-pattern-priority";
+import { isDomainCoveredByCert } from "./cert-domain-match";
 import http from "node:http";
 import https from "node:https";
 import { appDb } from "./db";
@@ -61,6 +62,7 @@ import { buildProxyProtocolListenerWrappers } from "./proxy-protocol";
 import { isReservedL4Port } from "./l4-reserved-ports";
 import { buildDnsChallengeConfig, type DnsProviderCredentials } from "./dns-providers";
 import { parseStoredCertificateProviderOptions } from "./certificate-provider-options";
+import { effectiveAcmeKeyType } from "./acme-key-types";
 import { syncInstances } from "./instance-sync";
 import { noteCaddyApplyFailure } from "./apply-observer";
 import { deferCaddyApplyToBatch } from "./change-batch";
@@ -92,10 +94,25 @@ import {
 } from "./db/schema";
 import { type GeoBlockMode, type WafHostConfig, type MtlsConfig, type RedirectRule, type RewriteConfig, type LocationRuleMeta, type PathAllowRule, type PathBlockRule, type PathAccessListMeta, type PathRewriteRule, type ErrorPageRule } from "./models/proxy-hosts";
 import { stripPlaceholders } from "./caddy-placeholders";
+import {
+  applyRequestHeadersToReverseProxy,
+  buildResponseHeadersHandler,
+  mergeProxyHeaders,
+  readStoredProxyHeadersConfig,
+  resolveProxyHeaders,
+  type ProxyHeadersConfig,
+} from "./caddy-headers";
+import { loadResolvedVariableStore } from "./config-variables-loader";
+import {
+  emptyVariableStore,
+  resolveJsonVariables,
+  type ResolvedVariableStore,
+} from "./config-variables-resolve";
 import { buildClientAuthentication, groupMtlsDomainsByCaSet, buildMtlsRbacSubroutes, buildFingerprintCelExpression, buildValidClientCertCelExpression, resolveAllowedFingerprints, type MtlsAccessRuleLike } from "./caddy-mtls";
 import { buildRoleFingerprintMap, buildCertFingerprintMap, buildRoleCertIdMap } from "./models/mtls-roles";
 import { getAccessRulesForHosts } from "./models/mtls-access-rules";
 import { buildWafHandlerEntry, resolveEffectiveWaf, wafDirectiveSource, wafExclusionsForHost } from "./caddy-waf";
+import { buildAccessLogFilterFields, buildQueryRedactionFilter, resolveLoggingRedaction } from "./log-redaction";
 import { WAF_TRANSACTION_LOG_FIELD } from "./waf-log-fields";
 import { listWafExclusionRows, type WafExclusionRow } from "./models/waf-exclusions";
 import {
@@ -230,7 +247,6 @@ type ProxyHostRow = {
   sslForced: number;
   hstsEnabled: number;
   hstsSubdomains: number;
-  allowWebsocket: number;
   preserveHostHeader: number;
   skipHttpsHostnameValidation: number;
   meta: string | null;
@@ -505,6 +521,8 @@ type ProxyHostMeta = {
   error_pages?: ErrorPageRule[];
   /** Read through readStoredHostRateLimit, which drops anything invalid. */
   rate_limit?: unknown;
+  /** Host-level request/response headers (issue #430). */
+  headers?: ProxyHeadersConfig;
 };
 
 type L4Meta = {
@@ -896,9 +914,52 @@ async function resolveUpstreamDials(
   };
 }
 
-function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number, CertificateRow>) {
+function parseCertificateDomains(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter((domain): domain is string => typeof domain === "string" && domain.trim().length > 0)
+        .map((domain) => domain.trim().toLowerCase());
+    }
+  } catch {
+    // Fallback for plain single or comma-separated domain strings.
+  }
+  return trimmed
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number, CertificateRow>) {
   const usage = new Map<number, CertificateUsage>();
   const autoManagedDomains = new Set<string>();
+
+  const managedAutoRenewCerts = Array.from(certificates.values())
+    .filter((cert) => cert.type === "managed" && Boolean(cert.autoRenew))
+    .map((cert) => ({ cert, domains: parseCertificateDomains(cert.domainNames) }))
+    .filter((item) => item.domains.length > 0);
+
+  const recordUsage = (cert: CertificateRow, hostDomains: string[]) => {
+    if (!usage.has(cert.id)) {
+      usage.set(cert.id, {
+        certificate: cert,
+        domains: new Set()
+      });
+    }
+
+    const entry = usage.get(cert.id)!;
+    for (const domain of hostDomains) {
+      entry.domains.add(domain);
+    }
+    if (cert.type === "managed") {
+      for (const domain of parseCertificateDomains(cert.domainNames)) {
+        entry.domains.add(domain);
+      }
+    }
+  };
 
   for (const row of rows) {
     if (!row.enabled) {
@@ -911,8 +972,20 @@ function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number,
       continue;
     }
 
-    // Handle auto-managed certificates (certificateId is null)
+    // Handle auto-managed certificates (certificateId is null).
+    // If an auto-renew managed certificate covers every domain on this host
+    // (e.g. a wildcard managed cert for *.example.com covering sub.example.com),
+    // attribute the host to that managed certificate so Caddy automates its
+    // configured names (including wildcards) with its DNS provider.
     if (!row.certificateId) {
+      const covering = managedAutoRenewCerts.find(({ domains: certDomains }) =>
+        filteredDomains.every((domain) => isDomainCoveredByCert(domain, certDomains))
+      );
+      if (covering) {
+        recordUsage(covering.cert, filteredDomains);
+        continue;
+      }
+
       for (const domain of filteredDomains) {
         autoManagedDomains.add(domain);
       }
@@ -924,17 +997,7 @@ function collectCertificateUsage(rows: ProxyHostRow[], certificates: Map<number,
       continue;
     }
 
-    if (!usage.has(cert.id)) {
-      usage.set(cert.id, {
-        certificate: cert,
-        domains: new Set()
-      });
-    }
-
-    const entry = usage.get(cert.id)!;
-    for (const domain of filteredDomains) {
-      entry.domains.add(domain);
-    }
+    recordUsage(cert, filteredDomains);
   }
 
   return { usage, autoManagedDomains };
@@ -1242,7 +1305,58 @@ type BuildProxyRoutesOptions = {
    * blocking too, else none.
    */
   geoBlockTrustedProxies?: readonly string[];
+  /** Resolved variables and secrets for {{var.*}} / {{secret.*}} interpolation. */
+  variables?: ResolvedVariableStore;
 };
+
+export function buildLocationRouteHandlers(
+  rule: LocationRuleMeta,
+  baseHostReverseProxy: Record<string, unknown>,
+  hostHeaders: ProxyHeadersConfig | null,
+  options: {
+    skipHttpsValidation: boolean;
+    preserveHostHeader: boolean;
+    variables: ResolvedVariableStore;
+    context: string;
+  }
+): { safePath: string; handlers: Record<string, unknown>[] } {
+  const safePath = stripPlaceholders(rule.path);
+  if (!safePath) return { safePath: "", handlers: [] };
+
+  const locationProxy: Record<string, unknown> = rule.inherit_upstreams
+    ? JSON.parse(JSON.stringify(baseHostReverseProxy))
+    : buildLocationReverseProxy(rule, options.skipHttpsValidation, false).reverseProxyHandler;
+
+  const pathHeaders = readStoredProxyHeadersConfig(rule.headers);
+  const mergedHeaders = mergeProxyHeaders(hostHeaders, pathHeaders);
+  const resolvedHeaders = resolveProxyHeaders(mergedHeaders, options.variables, `${options.context} route "${safePath}"`);
+
+  applyRequestHeadersToReverseProxy(
+    locationProxy,
+    resolvedHeaders?.request,
+    options.preserveHostHeader
+  );
+
+  const handlers: Record<string, unknown>[] = [];
+
+  if (typeof rule.strip_prefix === "string" && rule.strip_prefix.trim()) {
+    const safeStripPrefix = stripPlaceholders(rule.strip_prefix.trim());
+    if (safeStripPrefix.startsWith("/") && safeStripPrefix.length >= 2) {
+      handlers.push({
+        handler: "rewrite",
+        strip_path_prefix: safeStripPrefix,
+      });
+    }
+  }
+
+  const responseHeadersHandler = buildResponseHeadersHandler(resolvedHeaders?.response);
+  if (responseHeadersHandler) {
+    handlers.push(responseHeadersHandler);
+  }
+
+  handlers.push(locationProxy);
+  return { safePath, handlers };
+}
 
 export function buildLocationReverseProxy(
   rule: LocationRuleMeta,
@@ -1426,13 +1540,15 @@ async function buildProxyRoutes(
   accessAccounts: Map<number, AccessListEntryRow[]>,
   tlsReadyCertificates: Set<number>,
   options: BuildProxyRoutesOptions
-): Promise<{ routes: CaddyHttpRoute[]; errorRoutes: CaddyHttpRoute[]; namedRoutes: Record<string, CaddyHttpRoute> }> {
+): Promise<{ routes: CaddyHttpRoute[]; errorRoutes: CaddyHttpRoute[]; namedRoutes: Record<string, CaddyHttpRoute>; hasActiveWaf: boolean }> {
   const routes: CaddyHttpRoute[] = [];
   const errorRoutes: CaddyHttpRoute[] = [];
   const namedRoutes: Record<string, CaddyHttpRoute> = {};
+  let hasActiveWaf = false;
   const validClientCertExpression = buildValidClientCertCelExpression();
   const rateLimitDefaults = options.globalRateLimit ?? null;
   const rateLimitCtx = rateLimitContext(rateLimitDefaults);
+  const variableStore = options.variables ?? emptyVariableStore();
 
   for (const row of rows) {
     if (!row.enabled) {
@@ -1496,6 +1612,7 @@ async function buildProxyRoutes(
       meta.waf
     );
     if (effectiveWaf?.enabled && effectiveWaf.mode !== 'Off') {
+      hasActiveWaf = true;
       handlers.unshift(
         // Evaluate on the way out, including errors: Coraza sets this trusted
         // placeholder when it creates the transaction. Do not take an ID from
@@ -1503,7 +1620,6 @@ async function buildProxyRoutes(
         { handler: 'log_append', key: WAF_TRANSACTION_LOG_FIELD, value: '{http.transaction_id}' },
         buildWafHandlerEntry(
           effectiveWaf,
-          Boolean(row.allowWebsocket),
           wafDirectiveSource(options.globalWaf ?? null, meta.waf, `proxy host "${row.name}" (${domains.join(", ")})`),
           wafExclusionsForHost(options.wafExclusions ?? [], row.id, meta.waf)
         )
@@ -1714,16 +1830,6 @@ async function buildProxyRoutes(
       };
     }
 
-    if (row.preserveHostHeader) {
-      reverseProxyHandler.headers = {
-        request: {
-          set: {
-            Host: ["{http.request.host}"]
-          }
-        }
-      };
-    }
-
     // Configure TLS transport for HTTPS upstreams
     if (resolvedUpstreams.hasHttpsUpstream) {
       const tlsTransport: Record<string, unknown> = row.skipHttpsHostnameValidation
@@ -1774,13 +1880,49 @@ async function buildProxyRoutes(
       }
     }
 
+    // Base host reverse_proxy before preserveHostHeader, host request headers,
+    // or custom_reverse_proxy_json are applied. Location rules that inherit
+    // the host's main upstreams clone this so per-path header overrides never
+    // inherit stale host headers they removed.
+    const baseHostReverseProxy: Record<string, unknown> = JSON.parse(JSON.stringify(reverseProxyHandler));
+
+    const hostHeaders = readStoredProxyHeadersConfig(meta.headers);
+    const resolvedHostHeaders = resolveProxyHeaders(hostHeaders, variableStore, `proxy host "${row.name}"`);
+    const hostResponseHeadersHandler = buildResponseHeadersHandler(resolvedHostHeaders?.response);
+    const withHostProxy = (proxy: Record<string, unknown>): Record<string, unknown>[] =>
+      hostResponseHeadersHandler
+        ? [JSON.parse(JSON.stringify(hostResponseHeadersHandler)), proxy]
+        : [proxy];
+    const locationHandlersFor = (rule: LocationRuleMeta) =>
+      buildLocationRouteHandlers(rule, baseHostReverseProxy, hostHeaders, {
+        skipHttpsValidation: Boolean(row.skipHttpsHostnameValidation),
+        preserveHostHeader: Boolean(row.preserveHostHeader),
+        variables: variableStore,
+        context: `proxy host "${row.name}"`,
+      });
+    const hostHandlersForMtls = hostResponseHeadersHandler
+      ? [...handlers, JSON.parse(JSON.stringify(hostResponseHeadersHandler))]
+      : handlers;
+
+    applyRequestHeadersToReverseProxy(
+      reverseProxyHandler,
+      resolvedHostHeaders?.request,
+      Boolean(row.preserveHostHeader)
+    );
+
     // Security: This field allows admins to inject arbitrary Caddy reverse_proxy config.
     // This is intentional — admins have full control of the proxy configuration.
     // Prototype pollution is prevented by mergeDeep blocking __proto__/constructor/prototype.
+    // Variables and secrets are resolved on the parsed JSON tree (never raw text)
+    // to prevent JSON injection.
     const customReverseProxy = parseOptionalJson(meta.custom_reverse_proxy_json);
     if (customReverseProxy) {
       if (isPlainObject(customReverseProxy)) {
-        mergeDeep(reverseProxyHandler, customReverseProxy as Record<string, unknown>);
+        const resolvedCustomReverseProxy = resolveJsonVariables(customReverseProxy, variableStore, {
+          allowSecrets: true,
+          context: `proxy host "${row.name}" custom reverse proxy JSON`,
+        });
+        mergeDeep(reverseProxyHandler, resolvedCustomReverseProxy as Record<string, unknown>);
       } else {
         console.warn("Ignoring custom reverse proxy JSON because it is not an object", customReverseProxy);
       }
@@ -1801,7 +1943,12 @@ async function buildProxyRoutes(
     // Security: This field allows admins to inject arbitrary Caddy HTTP handlers.
     // This is intentional — admins can add any handler (file_server, rewrite, etc.)
     // before the reverse_proxy handler in the chain.
-    const customHandlers = parseCustomHandlers(meta.custom_pre_handlers_json);
+    const customHandlers = parseCustomHandlers(meta.custom_pre_handlers_json).map((entry) =>
+      resolveJsonVariables(entry, variableStore, {
+        allowSecrets: true,
+        context: `proxy host "${row.name}" custom pre-handlers JSON`,
+      }) as Record<string, unknown>
+    );
     if (customHandlers.length > 0) {
       handlers.push(...customHandlers);
     }
@@ -1892,7 +2039,7 @@ async function buildProxyRoutes(
             const protectedReverseProxy = JSON.parse(JSON.stringify(reverseProxyHandler));
 
             protectedHandlers.push(forwardAuthHandler);
-            protectedHandlers.push(protectedReverseProxy);
+            protectedHandlers.push(...withHostProxy(protectedReverseProxy));
 
             hostRoutes.push({
               match: [
@@ -1921,20 +2068,16 @@ async function buildProxyRoutes(
           // behavior when protected_paths is configured — only explicitly protected paths get auth.
           const locationRules = meta.location_rules ?? [];
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             hostRoutes.push({
               match: [{ host: domainGroup, path: [safePath] }],
-              handle: [...akHandlers, locationProxy],
+              handle: [...akHandlers, ...locationHandlers],
               terminal: true,
             });
           }
 
-          const unprotectedHandlers: Record<string, unknown>[] = [...akHandlers, reverseProxyHandler];
+          const unprotectedHandlers: Record<string, unknown>[] = [...akHandlers, ...withHostProxy(reverseProxyHandler)];
 
           hostRoutes.push({
             match: [{ host: domainGroup }],
@@ -1961,22 +2104,18 @@ async function buildProxyRoutes(
           for (const excludedPath of authentik.excludedPaths) {
             hostRoutes.push({
               match: [{ host: domainGroup, path: [excludedPath] }],
-              handle: [...akHandlers, JSON.parse(JSON.stringify(reverseProxyHandler))],
+              handle: [...akHandlers, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
               terminal: true
             });
           }
 
           // Location rules get auth (same as full-site mode)
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             hostRoutes.push({
               match: [{ host: domainGroup, path: [safePath] }],
-              handle: [...akHandlers, forwardAuthHandler, locationProxy],
+              handle: [...akHandlers, forwardAuthHandler, ...locationHandlers],
               terminal: true,
             });
           }
@@ -1984,7 +2123,7 @@ async function buildProxyRoutes(
           // Catch-all with auth (everything not excluded)
           hostRoutes.push({
             match: [{ host: domainGroup }],
-            handle: [...akHandlers, forwardAuthHandler, reverseProxyHandler],
+            handle: [...akHandlers, forwardAuthHandler, ...withHostProxy(reverseProxyHandler)],
             terminal: true
           });
         }
@@ -2004,20 +2143,16 @@ async function buildProxyRoutes(
           }
 
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             hostRoutes.push({
               match: [{ host: domainGroup, path: [safePath] }],
-              handle: [...akHandlers, forwardAuthHandler, locationProxy],
+              handle: [...akHandlers, forwardAuthHandler, ...locationHandlers],
               terminal: true,
             });
           }
 
-          const routeHandlers: Record<string, unknown>[] = [...akHandlers, forwardAuthHandler, reverseProxyHandler];
+          const routeHandlers: Record<string, unknown>[] = [...akHandlers, forwardAuthHandler, ...withHostProxy(reverseProxyHandler)];
           const route: CaddyHttpRoute = {
             match: [{ host: domainGroup }],
             handle: routeHandlers,
@@ -2075,7 +2210,7 @@ async function buildProxyRoutes(
         for (const bypassHeader of forwardAuth.apiBypassHeaders) {
           hostRoutes.push({
             match: [{ host: domainGroup, header: { [bypassHeader]: ["*"] } }],
-            handle: [...faHandlers, JSON.parse(JSON.stringify(reverseProxyHandler))],
+            handle: [...faHandlers, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
             terminal: true
           });
         }
@@ -2088,18 +2223,18 @@ async function buildProxyRoutes(
             if (apiFaHandler) {
               hostRoutes.push({
                 match: [{ ...pathMatch, ...browserMatcher }],
-                handle: [...faHandlers, browserFaHandler, protectedProxy],
+                handle: [...faHandlers, browserFaHandler, ...withHostProxy(protectedProxy)],
                 terminal: true
               });
               hostRoutes.push({
                 match: [{ ...pathMatch }],
-                handle: [...faHandlers, apiFaHandler, JSON.parse(JSON.stringify(reverseProxyHandler))],
+                handle: [...faHandlers, apiFaHandler, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
                 terminal: true
               });
             } else {
               hostRoutes.push({
                 match: [{ ...pathMatch }],
-                handle: [...faHandlers, browserFaHandler, protectedProxy],
+                handle: [...faHandlers, browserFaHandler, ...withHostProxy(protectedProxy)],
                 terminal: true
               });
             }
@@ -2108,15 +2243,11 @@ async function buildProxyRoutes(
           // Location rules are unprotected (no forward auth), matching the
           // catch-all behavior in whitelist mode.
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             hostRoutes.push({
               match: [{ host: domainGroup, path: [safePath] }],
-              handle: [...faHandlers, locationProxy],
+              handle: [...faHandlers, ...locationHandlers],
               terminal: true
             });
           }
@@ -2124,7 +2255,7 @@ async function buildProxyRoutes(
           // Unprotected catch-all.
           hostRoutes.push({
             match: [{ host: domainGroup }],
-            handle: [...faHandlers, reverseProxyHandler],
+            handle: [...faHandlers, ...withHostProxy(reverseProxyHandler)],
             terminal: true
           });
         } else {
@@ -2132,33 +2263,29 @@ async function buildProxyRoutes(
           for (const excludedPath of forwardAuth.excludedPaths ?? []) {
             hostRoutes.push({
               match: [{ host: domainGroup, path: [excludedPath] }],
-              handle: [...faHandlers, JSON.parse(JSON.stringify(reverseProxyHandler))],
+              handle: [...faHandlers, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
               terminal: true
             });
           }
 
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             if (apiFaHandler) {
               hostRoutes.push({
                 match: [{ host: domainGroup, path: [safePath], ...browserMatcher }],
-                handle: [...faHandlers, browserFaHandler, locationProxy],
+                handle: [...faHandlers, browserFaHandler, ...locationHandlers],
                 terminal: true
               });
               hostRoutes.push({
                 match: [{ host: domainGroup, path: [safePath] }],
-                handle: [...faHandlers, apiFaHandler, JSON.parse(JSON.stringify(locationProxy))],
+                handle: [...faHandlers, apiFaHandler, ...JSON.parse(JSON.stringify(locationHandlers))],
                 terminal: true
               });
             } else {
               hostRoutes.push({
                 match: [{ host: domainGroup, path: [safePath] }],
-                handle: [...faHandlers, browserFaHandler, locationProxy],
+                handle: [...faHandlers, browserFaHandler, ...locationHandlers],
                 terminal: true
               });
             }
@@ -2169,20 +2296,20 @@ async function buildProxyRoutes(
           if (apiFaHandler) {
             hostRoutes.push({
               match: [{ host: domainGroup, ...browserMatcher }],
-              handle: [...faHandlers, browserFaHandler, JSON.parse(JSON.stringify(reverseProxyHandler))],
+              handle: [...faHandlers, browserFaHandler, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
               terminal: true
             });
 
             // API/WebSocket catch-all: 3xx from the auth server becomes 401.
             hostRoutes.push({
               match: [{ host: domainGroup }],
-              handle: [...faHandlers, apiFaHandler, reverseProxyHandler],
+              handle: [...faHandlers, apiFaHandler, ...withHostProxy(reverseProxyHandler)],
               terminal: true
             });
           } else {
             hostRoutes.push({
               match: [{ host: domainGroup }],
-              handle: [...faHandlers, browserFaHandler, reverseProxyHandler],
+              handle: [...faHandlers, browserFaHandler, ...withHostProxy(reverseProxyHandler)],
               terminal: true
             });
           }
@@ -2216,7 +2343,13 @@ async function buildProxyRoutes(
         // The signed-in-user limiter, after the verify handler set the user
         // header and right before the upstream, on every route of the host.
         const toUpstream = (proxy: Record<string, unknown>): Record<string, unknown>[] =>
-          rateLimit.beforeUpstream ? [rateLimit.beforeUpstream, proxy] : [proxy];
+          rateLimit.beforeUpstream
+            ? [rateLimit.beforeUpstream, ...withHostProxy(proxy)]
+            : withHostProxy(proxy);
+        const toLocationHandlers = (locationHandlers: Record<string, unknown>[]): Record<string, unknown>[] =>
+          rateLimit.beforeUpstream
+            ? [rateLimit.beforeUpstream, ...locationHandlers]
+            : locationHandlers;
 
         // Build handle_response routes for copying user headers on 2xx
         const identityCopyRoutes: Record<string, unknown>[] = [
@@ -2357,15 +2490,11 @@ async function buildProxyRoutes(
 
             // Location rules (unprotected)
             for (const rule of locationRules) {
-              const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-                rule,
-                Boolean(row.skipHttpsHostnameValidation),
-                Boolean(row.preserveHostHeader)
-              );
+              const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
               if (!safePath) continue;
               hostRoutes.push({
                 match: [{ host: domainGroup, path: [safePath] }],
-                handle: [...ingressiHandlers, ...toUpstream(locationProxy)],
+                handle: [...ingressiHandlers, ...toLocationHandlers(locationHandlers)],
                 terminal: true
               });
             }
@@ -2397,15 +2526,11 @@ async function buildProxyRoutes(
 
             // Location rules with forward auth
             for (const rule of locationRules) {
-              const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-                rule,
-                Boolean(row.skipHttpsHostnameValidation),
-                Boolean(row.preserveHostHeader)
-              );
+              const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
               if (!safePath) continue;
               hostRoutes.push({
                 match: [{ host: domainGroup, path: [safePath] }],
-                handle: [...ingressiHandlers, verifyHandler, ...toUpstream(locationProxy)],
+                handle: [...ingressiHandlers, verifyHandler, ...toLocationHandlers(locationHandlers)],
                 terminal: true
               });
             }
@@ -2428,15 +2553,11 @@ async function buildProxyRoutes(
 
             // Location rules with forward auth
             for (const rule of locationRules) {
-              const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-                rule,
-                Boolean(row.skipHttpsHostnameValidation),
-                Boolean(row.preserveHostHeader)
-              );
+              const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
               if (!safePath) continue;
               hostRoutes.push({
                 match: [{ host: domainGroup, path: [safePath] }],
-                handle: [...ingressiHandlers, verifyHandler, ...toUpstream(locationProxy)],
+                handle: [...ingressiHandlers, verifyHandler, ...toLocationHandlers(locationHandlers)],
                 terminal: true
               });
             }
@@ -2483,7 +2604,7 @@ async function buildProxyRoutes(
               hostAccessRules,
               options.mtlsRbac!.roleFingerprintMap,
               options.mtlsRbac!.certFingerprintMap,
-              handlers,
+              hostHandlersForMtls,
               reverseProxyHandler,
               true,
               hostTrustedFingerprints
@@ -2500,7 +2621,7 @@ async function buildProxyRoutes(
 
           hostRoutes.push({
             match: [{ host: domainGroup, expression: hostTrustedFingerprintExpression }],
-            handle: [...handlers, reverseProxyHandler],
+            handle: [...handlers, ...withHostProxy(reverseProxyHandler)],
             terminal: true,
           });
           hostRoutes.push({
@@ -2517,7 +2638,7 @@ async function buildProxyRoutes(
                 hostAccessRules,
                 options.mtlsRbac!.roleFingerprintMap,
                 options.mtlsRbac!.certFingerprintMap,
-                handlers,
+                hostHandlersForMtls,
                 reverseProxyHandler,
                 true,
                 hostTrustedFingerprints
@@ -2534,7 +2655,7 @@ async function buildProxyRoutes(
 
             hostRoutes.push({
               match: [{ host: domainGroup, path: [protectedPath], expression: hostTrustedFingerprintExpression }],
-              handle: [...handlers, JSON.parse(JSON.stringify(reverseProxyHandler))],
+              handle: [...handlers, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
               terminal: true,
             });
             hostRoutes.push({
@@ -2545,22 +2666,18 @@ async function buildProxyRoutes(
           }
 
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             hostRoutes.push({
               match: [{ host: domainGroup, path: [safePath] }],
-              handle: [...handlers, locationProxy],
+              handle: [...handlers, ...locationHandlers],
               terminal: true,
             });
           }
 
           hostRoutes.push({
             match: [{ host: domainGroup }],
-            handle: [...handlers, reverseProxyHandler],
+            handle: [...handlers, ...withHostProxy(reverseProxyHandler)],
             terminal: true,
           });
           continue;
@@ -2570,21 +2687,17 @@ async function buildProxyRoutes(
           for (const excludedPath of mtlsExcludedPaths) {
             hostRoutes.push({
               match: [{ host: domainGroup, path: [excludedPath] }],
-              handle: [...handlers, JSON.parse(JSON.stringify(reverseProxyHandler))],
+              handle: [...handlers, ...withHostProxy(JSON.parse(JSON.stringify(reverseProxyHandler)))],
               terminal: true,
             });
           }
 
           for (const rule of locationRules) {
-            const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-              rule,
-              Boolean(row.skipHttpsHostnameValidation),
-              Boolean(row.preserveHostHeader)
-            );
+            const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
             if (!safePath) continue;
             hostRoutes.push({
               match: [{ host: domainGroup, path: [safePath], expression: hostTrustedFingerprintExpression }],
-              handle: [...handlers, locationProxy],
+              handle: [...handlers, ...locationHandlers],
               terminal: true,
             });
             hostRoutes.push({
@@ -2599,15 +2712,11 @@ async function buildProxyRoutes(
         }
 
         for (const rule of locationRules) {
-          const { safePath, reverseProxyHandler: locationProxy } = buildLocationReverseProxy(
-            rule,
-            Boolean(row.skipHttpsHostnameValidation),
-            Boolean(row.preserveHostHeader)
-          );
+          const { safePath, handlers: locationHandlers } = locationHandlersFor(rule);
           if (!safePath) continue;
           hostRoutes.push({
             match: [{ host: domainGroup, path: [safePath] }],
-            handle: [...handlers, locationProxy],
+            handle: [...handlers, ...locationHandlers],
             terminal: true,
           });
         }
@@ -2617,7 +2726,7 @@ async function buildProxyRoutes(
             hostAccessRules,
             options.mtlsRbac!.roleFingerprintMap,
             options.mtlsRbac!.certFingerprintMap,
-            handlers,
+            hostHandlersForMtls,
             reverseProxyHandler
           );
           if (rbacSubroutes) {
@@ -2632,14 +2741,14 @@ async function buildProxyRoutes(
           } else {
             hostRoutes.push({
               match: [{ host: domainGroup }],
-              handle: [...handlers, reverseProxyHandler],
+              handle: [...handlers, ...withHostProxy(reverseProxyHandler)],
               terminal: true,
             });
           }
         } else {
           const route: CaddyHttpRoute = {
             match: [{ host: domainGroup }],
-            handle: [...handlers, reverseProxyHandler],
+            handle: [...handlers, ...withHostProxy(reverseProxyHandler)],
             terminal: true,
           };
           hostRoutes.push(route);
@@ -2662,7 +2771,7 @@ async function buildProxyRoutes(
     }
   }
 
-  return { routes: sortRoutesByHostPriority(routes), errorRoutes, namedRoutes };
+  return { routes: sortRoutesByHostPriority(routes), errorRoutes, namedRoutes, hasActiveWaf };
 }
 
 function buildTlsConnectionPolicies(
@@ -2799,7 +2908,8 @@ export async function buildTlsAutomation(
 
   if (managedEntries.length === 0 && !hasAutoManagedDomains) {
     return {
-      managedCertificateIds: new Set<number>()
+      managedCertificateIds: new Set<number>(),
+      automateDomains: [] as string[]
     };
   }
 
@@ -2822,12 +2932,16 @@ export async function buildTlsAutomation(
   }
 
   const managedCertificateIds = new Set<number>();
+  const automateDomains = new Set<string>();
   const policies: Record<string, unknown>[] = [];
 
   // Custom ACME directory URL + trusted root for internal CAs (OpenBao, Step-CA, etc.)
   const acmeSettings = options.acmeSettings ?? await getAcmeSettings();
   const customAcmeUrl = acmeSettings?.caUrl?.trim() || null;
   const acmeRootPath = syncAcmeCaRootFile(acmeSettings?.caRootPem);
+  // Key type of the certificates Caddy obtains. Always set: without it Caddy
+  // generates ECDSA P-256 keys, which Ingressi no longer uses.
+  const keyType = effectiveAcmeKeyType(acmeSettings?.keyType);
 
   const applyAcmeOverrides = (issuer: Record<string, unknown>) => {
     if (customAcmeUrl) {
@@ -2863,6 +2977,7 @@ export async function buildTlsAutomation(
 
       policies.push({
         subjects,
+        key_type: keyType,
         issuers: [issuer]
       });
     }
@@ -2870,12 +2985,16 @@ export async function buildTlsAutomation(
 
   // Add policies for explicitly managed certificates
   for (const entry of managedEntries) {
-    const subjects = Array.from(entry.domains);
+    const certDomains = parseCertificateDomains(entry.certificate.domainNames);
+    const subjects = Array.from(new Set([...entry.domains, ...certDomains]));
     if (subjects.length === 0) {
       continue;
     }
 
     managedCertificateIds.add(entry.certificate.id);
+    for (const domain of certDomains) {
+      automateDomains.add(domain);
+    }
 
     // Per-certificate provider override, falling back to global default
     let effectiveProvider = globalDnsProvider;
@@ -2910,6 +3029,7 @@ export async function buildTlsAutomation(
 
       policies.push({
         subjects: subjectGroup,
+        key_type: keyType,
         issuers: [issuer]
       });
     }
@@ -2917,7 +3037,8 @@ export async function buildTlsAutomation(
 
   if (policies.length === 0) {
     return {
-      managedCertificateIds
+      managedCertificateIds,
+      automateDomains: Array.from(automateDomains).sort()
     };
   }
 
@@ -2927,7 +3048,8 @@ export async function buildTlsAutomation(
         policies: sortAutomationPoliciesBySubjectPriority(policies)
       }
     },
-    managedCertificateIds
+    managedCertificateIds,
+    automateDomains: Array.from(automateDomains).sort()
   };
 }
 
@@ -3224,7 +3346,6 @@ async function buildCaddyDocumentFromDatabase() {
         sslForced: proxyHosts.sslForced,
         hstsEnabled: proxyHosts.hstsEnabled,
         hstsSubdomains: proxyHosts.hstsSubdomains,
-        allowWebsocket: proxyHosts.allowWebsocket,
         preserveHostHeader: proxyHosts.preserveHostHeader,
         skipHttpsHostnameValidation: proxyHosts.skipHttpsHostnameValidation,
         meta: proxyHosts.meta,
@@ -3289,7 +3410,6 @@ async function buildCaddyDocumentFromDatabase() {
     sslForced: h.sslForced ? 1 : 0,
     hstsEnabled: h.hstsEnabled ? 1 : 0,
     hstsSubdomains: h.hstsSubdomains ? 1 : 0,
-    allowWebsocket: h.allowWebsocket ? 1 : 0,
     preserveHostHeader: h.preserveHostHeader ? 1 : 0,
     skipHttpsHostnameValidation: h.skipHttpsHostnameValidation ? 1 : 0,
     meta: h.meta,
@@ -3457,7 +3577,7 @@ async function buildCaddyDocumentFromDatabase() {
     ? (trustedProxiesSettings.ranges ?? []).map((r) => r.trim()).filter(Boolean)
     : [];
   const effectiveGlobalGeoBlock = withDefaultGeoBlockTrustedProxies(globalGeoBlock, geoBlockTrustedProxies);
-  const { tlsApp, managedCertificateIds } = await buildTlsAutomation(certificateUsage, autoManagedDomains, {
+  const { tlsApp, managedCertificateIds, automateDomains } = await buildTlsAutomation(certificateUsage, autoManagedDomains, {
     acmeEmail: generalSettings?.acmeEmail,
     dnsSettings,
     acmeSettings
@@ -3477,7 +3597,7 @@ async function buildCaddyDocumentFromDatabase() {
   // Access list rules: a named route per list, and Blocked sources first on the server.
   const accessListConfig = buildAccessListCaddyConfig(accessListRecords, accessListRuleRecords, trustedProxiesSettings);
 
-  const { routes: httpRoutes, errorRoutes: hostErrorRoutes, namedRoutes } = await buildProxyRoutes(
+  const { routes: httpRoutes, errorRoutes: hostErrorRoutes, namedRoutes, hasActiveWaf } = await buildProxyRoutes(
     proxyHostRows,
     accessMap,
     readyCertificates,
@@ -3499,6 +3619,7 @@ async function buildCaddyDocumentFromDatabase() {
       attachableAccessListIds: new Set(accessListRecords.filter((list) => !list.systemKey).map((list) => list.id)),
       trustedProxies: normalizeTrustedProxyRanges(trustedProxiesSettings?.ranges),
       geoBlockTrustedProxies,
+      variables: await loadResolvedVariableStore(),
     }
   );
 
@@ -3530,6 +3651,7 @@ async function buildCaddyDocumentFromDatabase() {
   const loggingSettings = await getLoggingSettings();
   const loggingEnabled = loggingSettings?.enabled ?? false;
   const loggingFormat = loggingSettings?.format ?? "json";
+  const redaction = resolveLoggingRedaction(loggingSettings);
 
   // With rate limiting on any host and access logging on, the limiter's 429s
   // first pass a non-terminal route that names the zone in the access log,
@@ -3644,7 +3766,15 @@ async function buildCaddyDocumentFromDatabase() {
     // tick, which silently dropped every non-blocked event (issue #233).
     waf_rules: {
       writer: { output: "file", filename: "/logs/waf-rules.log", mode: "0640", ...rollSettings },
-      encoder: { format: "json" },
+      encoder: hasActiveWaf
+        ? { format: "waf_rules_redacted" }
+        : redaction.queryParams.length > 0
+          ? {
+              format: "filter",
+              wrap: { format: "json" },
+              fields: { uri: buildQueryRedactionFilter(redaction.queryParams) }
+            }
+          : { format: "json" },
       include: ["http.handlers.waf"],
       level: "ERROR"
     },
@@ -3662,11 +3792,16 @@ async function buildCaddyDocumentFromDatabase() {
   if (loggingEnabled) {
     loggingLogs.http_access = {
       writer: { output: "file", filename: "/logs/access.log", mode: "0640", ...rollSettings },
-      // x402 payment payloads (a signed transfer authorization) never reach the log.
+      // x402 payment payloads (a signed transfer authorization) are always deleted;
+      // configured credential headers and query parameters are replaced with REDACTED.
       encoder: {
         format: "filter",
         wrap: { format: loggingFormat },
-        fields: Object.fromEntries(X402_PAYMENT_REQUEST_HEADERS.map((name) => [`request>headers>${name}`, { filter: "delete" }]))
+        fields: buildAccessLogFilterFields(
+          redaction.headers,
+          redaction.queryParams,
+          X402_PAYMENT_REQUEST_HEADERS
+        )
       },
       include: ["http.log.access", "http.handlers.blocker"]
     };
@@ -3682,6 +3817,15 @@ async function buildCaddyDocumentFromDatabase() {
   // for local storage, Caddy's default (its own /data).
   const storage = await resolveCaddyStorage();
 
+  const tlsCertificates: Record<string, unknown> = {};
+  if (automateDomains.length > 0) {
+    tlsCertificates.automate = automateDomains;
+  }
+  if (importedCertPems.length > 0) {
+    tlsCertificates.load_pem = importedCertPems;
+  }
+  const hasTlsCertificates = Object.keys(tlsCertificates).length > 0;
+
   return {
     // Over a unix socket when configured (no TCP admin port for proxied
     // traffic in the Caddy container to dial); origins are ignored there.
@@ -3695,13 +3839,19 @@ async function buildCaddyDocumentFromDatabase() {
     ...loggingApp,
     apps: {
       ...httpApp,
-      ...(tlsApp || importedCertPems.length > 0 ? {
+      ...(tlsApp || hasTlsCertificates ? {
         tls: {
           ...(tlsApp ?? {}),
-          ...(importedCertPems.length > 0 ? { certificates: { load_pem: importedCertPems } } : {})
+          ...(hasTlsCertificates ? { certificates: tlsCertificates } : {})
         }
       } : {}),
-      ...l4App
+      ...l4App,
+      ...(hasActiveWaf ? {
+        waf_audit_redaction: {
+          headers: redaction.headers,
+          query_params: redaction.queryParams
+        }
+      } : {})
     }
   };
 }

@@ -28,6 +28,7 @@ import {
   accessLists,
   caCertificates,
   certificates,
+  configVariables,
   forwardAuthAccess,
   forwardAuthExchanges,
   forwardAuthRedirectIntents,
@@ -162,6 +163,7 @@ export const CONFIG_TABLE_NAMES = [
   "groups",
   "forwardAuthAccess",
   "wafRuleExclusions",
+  "configVariables",
 ] as const;
 export type ConfigTableName = (typeof CONFIG_TABLE_NAMES)[number];
 
@@ -171,7 +173,7 @@ export type ConfigTableName = (typeof CONFIG_TABLE_NAMES)[number];
  * them keeps the fingerprint it had before (no spurious history snapshot or
  * drift after an upgrade).
  */
-export const CONFIG_TABLES_ADDED_LATER: ReadonlySet<ConfigTableName> = new Set<ConfigTableName>(["wafRuleExclusions"]);
+export const CONFIG_TABLES_ADDED_LATER: ReadonlySet<ConfigTableName> = new Set<ConfigTableName>(["wafRuleExclusions", "configVariables"]);
 
 export const CONFIG_TABLES: Record<ConfigTableName, TableSpec> = {
   certificates: {
@@ -316,6 +318,15 @@ export const CONFIG_TABLES: Record<ConfigTableName, TableSpec> = {
     describe: (row) =>
       `rule ${String(row.ruleId)}${row.proxyHostId != null ? ` on proxy host ${String(row.proxyHostId)}` : " (global)"}` +
       `${typeof row.path === "string" && row.path ? ` for ${row.path}` : ""}${typeof row.variable === "string" && row.variable ? ` in ${row.variable}` : ""}`,
+  },
+  configVariables: {
+    table: configVariables,
+    singular: "variable",
+    plural: "Variables and secrets",
+    attributionColumns: ["createdBy"],
+    references: [],
+    secretColumns: { secretValue: "encrypted" },
+    describe: (row) => text(row.name),
   },
 };
 

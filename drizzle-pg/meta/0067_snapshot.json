@@ -1,5 +1,5 @@
 {
-  "id": "cc3c32d6-9e76-455f-8e8c-9af09f3dffc9",
+  "id": "2caaaab1-2c0b-460f-8586-3b66d204a250",
   "prevId": "3f531a30-bb6f-4c2f-b41d-32b53ed50fb0",
   "version": "7",
   "dialect": "postgresql",
@@ -903,6 +903,13 @@
           "notNull": true,
           "default": true
         },
+        "isDefault": {
+          "name": "isDefault",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "config": {
           "name": "config",
           "type": "text",
@@ -1077,6 +1084,33 @@
           "columns": [
             {
               "expression": "ruleId",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "alert_events_rule_subject_id_idx": {
+          "name": "alert_events_rule_subject_id_idx",
+          "columns": [
+            {
+              "expression": "ruleId",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "subjectKey",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1267,6 +1301,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'[]'"
+        },
+        "useDefaultChannels": {
+          "name": "useDefaultChannels",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "cooldownMinutes": {
           "name": "cooldownMinutes",
@@ -5941,493 +5982,6 @@
         }
       },
       "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.mcp_oauth_clients": {
-      "name": "mcp_oauth_clients",
-      "schema": "",
-      "columns": {
-        "clientId": {
-          "name": "clientId",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "clientSecretHash": {
-          "name": "clientSecretHash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "redirectUris": {
-          "name": "redirectUris",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "grantTypes": {
-          "name": "grantTypes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[\"authorization_code\",\"refresh_token\"]'"
-        },
-        "tokenEndpointAuthMethod": {
-          "name": "tokenEndpointAuthMethod",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'none'"
-        },
-        "clientUri": {
-          "name": "clientUri",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "logoUri": {
-          "name": "logoUri",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "softwareId": {
-          "name": "softwareId",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "softwareVersion": {
-          "name": "softwareVersion",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "createdAt": {
-          "name": "createdAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lastUsedAt": {
-          "name": "lastUsedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revokedAt": {
-          "name": "revokedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "mcp_oauth_clients_revoked_idx": {
-          "name": "mcp_oauth_clients_revoked_idx",
-          "columns": [
-            {
-              "expression": "revokedAt",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.mcp_oauth_codes": {
-      "name": "mcp_oauth_codes",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "identity": {
-            "type": "byDefault",
-            "name": "mcp_oauth_codes_id_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "2147483647",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "codeHash": {
-          "name": "codeHash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "clientId": {
-          "name": "clientId",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "userId": {
-          "name": "userId",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "redirectUri": {
-          "name": "redirectUri",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "codeChallenge": {
-          "name": "codeChallenge",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "resource": {
-          "name": "resource",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "createdAt": {
-          "name": "createdAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expiresAt": {
-          "name": "expiresAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "consumedAt": {
-          "name": "consumedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "mcp_oauth_codes_code_hash_unique": {
-          "name": "mcp_oauth_codes_code_hash_unique",
-          "columns": [
-            {
-              "expression": "codeHash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "mcp_oauth_codes_user_idx": {
-          "name": "mcp_oauth_codes_user_idx",
-          "columns": [
-            {
-              "expression": "userId",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.mcp_oauth_consents": {
-      "name": "mcp_oauth_consents",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "identity": {
-            "type": "byDefault",
-            "name": "mcp_oauth_consents_id_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "2147483647",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "userId": {
-          "name": "userId",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "clientId": {
-          "name": "clientId",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "resource": {
-          "name": "resource",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "createdAt": {
-          "name": "createdAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updatedAt": {
-          "name": "updatedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "mcp_oauth_consents_user_client_unique": {
-          "name": "mcp_oauth_consents_user_client_unique",
-          "columns": [
-            {
-              "expression": "userId",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "clientId",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.mcp_oauth_tokens": {
-      "name": "mcp_oauth_tokens",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "identity": {
-            "type": "byDefault",
-            "name": "mcp_oauth_tokens_id_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "2147483647",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "accessTokenHash": {
-          "name": "accessTokenHash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refreshTokenHash": {
-          "name": "refreshTokenHash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "clientId": {
-          "name": "clientId",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "userId": {
-          "name": "userId",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "resource": {
-          "name": "resource",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "accessExpiresAt": {
-          "name": "accessExpiresAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "refreshExpiresAt": {
-          "name": "refreshExpiresAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "familyId": {
-          "name": "familyId",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "createdAt": {
-          "name": "createdAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lastUsedAt": {
-          "name": "lastUsedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rotatedAt": {
-          "name": "rotatedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "revokedAt": {
-          "name": "revokedAt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "mcp_oauth_tokens_access_hash_unique": {
-          "name": "mcp_oauth_tokens_access_hash_unique",
-          "columns": [
-            {
-              "expression": "accessTokenHash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "mcp_oauth_tokens_refresh_hash_unique": {
-          "name": "mcp_oauth_tokens_refresh_hash_unique",
-          "columns": [
-            {
-              "expression": "refreshTokenHash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "mcp_oauth_tokens_family_idx": {
-          "name": "mcp_oauth_tokens_family_idx",
-          "columns": [
-            {
-              "expression": "familyId",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "mcp_oauth_tokens_user_idx": {
-          "name": "mcp_oauth_tokens_user_idx",
-          "columns": [
-            {
-              "expression": "userId",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

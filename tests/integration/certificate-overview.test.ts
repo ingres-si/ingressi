@@ -283,6 +283,21 @@ describe('buildCertificateOverview', () => {
     expect(row).toMatchObject({ kind: 'managed', renewal: { state: 'missing' } });
   });
 
+  it('does not fold ACME hosts into a managed entry with autoRenew disabled', async () => {
+    const [entry] = await ctx.db
+      .insert(schema.certificates)
+      .values({ name: 'Paused wildcard', type: 'managed', domainNames: '["example.com","*.example.com"]', autoRenew: false, createdAt: iso(-2), updatedAt: iso(-2) })
+      .returning();
+    const hostId = await addHost('App', ['app.example.com']);
+    ctx.served.set('app.example.com', { validFrom: iso(-10), validTo: iso(80), issuer: "Let's Encrypt", keyType: 'ECDSA P-256' });
+
+    const { certificates } = await buildCertificateOverview(adminAccess(1), { now: NOW });
+    const managedRow = certificates.find((r) => r.certificateId === entry.id)!;
+    const acmeRow = certificates.find((r) => r.id === `acme:${hostId}`)!;
+    expect(managedRow).toMatchObject({ active: false, renewal: { state: 'inactive' }, usedBy: [] });
+    expect(acmeRow).toMatchObject({ active: true, renewal: { state: 'scheduled' } });
+  });
+
   it('serves the certificate when another name of the host has one, whatever the rest answered', async () => {
     const id = await addHost('Two', ['one.example.com', 'two.example.com'], { updatedAt: iso(-1) });
     ctx.served.set('one.example.com', { validFrom: iso(-10), validTo: iso(80), issuer: "Let's Encrypt", keyType: 'ECDSA P-256' });

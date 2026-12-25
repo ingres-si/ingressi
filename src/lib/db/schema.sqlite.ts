@@ -358,14 +358,14 @@ export const apiTokens = sqliteTable(
 /**
  * OAuth 2.1 clients an MCP client registered dynamically (RFC 7591) with the
  * MCP authorization server (src/lib/mcp/oauth.ts). Public clients have no
- * secret; a confidential client stores only a SHA-256 hash of it.
+ * secret; a confidential client stores only a PBKDF2-HMAC-SHA-256 digest of it.
  */
 export const mcpOAuthClients = sqliteTable(
   "mcp_oauth_clients",
   {
     /** The public client_id the client sends; opaque, issued by us. */
     clientId: text("clientId").primaryKey(),
-    /** SHA-256 of the client secret; null for a public client (token_endpoint_auth_method "none"). */
+    /** PBKDF2-HMAC-SHA-256 digest of the client secret; null for a public client (token_endpoint_auth_method "none"). */
     clientSecretHash: text("clientSecretHash"),
     name: text("name").notNull(),
     /** The registered redirect URIs, a JSON array of absolute URIs. */
@@ -413,8 +413,8 @@ export const mcpOAuthConsents = sqliteTable(
 );
 
 /**
- * A single-use authorization code. Only its SHA-256 hash is stored; the
- * parameters it was issued for are fixed here, so a code cannot be redeemed
+ * A single-use authorization code. Only its PBKDF2-HMAC-SHA-256 digest is stored;
+ * the parameters it was issued for are fixed here, so a code cannot be redeemed
  * with a different redirect URI, PKCE verifier, scope or resource.
  */
 export const mcpOAuthCodes = sqliteTable(
@@ -432,9 +432,11 @@ export const mcpOAuthCodes = sqliteTable(
     /** The granted scopes (space separated). */
     scopes: text("scopes").notNull(),
     resource: text("resource").notNull(),
+    /** Groups tokens issued from this authorization code so replay revokes them. */
+    familyId: text("familyId").notNull(),
     createdAt: text("createdAt").notNull(),
     expiresAt: text("expiresAt").notNull(),
-    /** Set when redeemed; a second redemption is refused. */
+    /** Set when redeemed; a second redemption revokes the family and is refused. */
     consumedAt: text("consumedAt")
   },
   (table) => ({
@@ -445,8 +447,8 @@ export const mcpOAuthCodes = sqliteTable(
 
 /**
  * An access token, its rotating refresh token (same family), and the scopes
- * and resource (the MCP endpoint) they were issued for. Only SHA-256 hashes
- * are stored. A refresh rotates: the old row gets rotatedAt, a new row joins
+ * and resource (the MCP endpoint) they were issued for. Only PBKDF2-HMAC-SHA-256
+ * digests are stored. A refresh rotates: the old row gets rotatedAt, a new row joins
  * the family; presenting a rotated refresh token again revokes the family.
  */
 export const mcpOAuthTokens = sqliteTable(
@@ -817,6 +819,8 @@ export const alertChannels = sqliteTable("alert_channels", {
   name: text("name").notNull(),
   type: text("type").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  /** Default channels are automatically notified by rules with useDefaultChannels enabled. */
+  isDefault: integer("isDefault", { mode: "boolean" }).notNull().default(false),
   config: text("config").notNull().default("{}"),
   secrets: text("secrets"),
   lastDeliveryAt: text("lastDeliveryAt"),
@@ -837,8 +841,10 @@ export const alertRules = sqliteTable("alert_rules", {
   type: text("type").notNull(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   params: text("params").notNull().default("{}"),
-  /** JSON array of alert_channels ids. */
+  /** JSON array of alert_channels ids (used when useDefaultChannels is false). */
   channelIds: text("channelIds").notNull().default("[]"),
+  /** When true, notifies every enabled default channel instead of channelIds. */
+  useDefaultChannels: integer("useDefaultChannels", { mode: "boolean" }).notNull().default(false),
   cooldownMinutes: integer("cooldownMinutes").notNull().default(60),
   notifyOnResolve: integer("notifyOnResolve", { mode: "boolean" }).notNull().default(true),
   /** Ask the configured AI provider for a plain-language explanation (ai_analyst). */
@@ -904,7 +910,8 @@ export const alertEvents = sqliteTable(
   },
   (table) => ({
     createdAtIdx: index("alert_events_created_at_idx").on(table.createdAt),
-    ruleIdx: index("alert_events_rule_idx").on(table.ruleId)
+    ruleIdx: index("alert_events_rule_idx").on(table.ruleId),
+    ruleSubjectIdIdx: index("alert_events_rule_subject_id_idx").on(table.ruleId, table.subjectKey, table.id)
   })
 );
 
@@ -2534,5 +2541,30 @@ export const monetizationX402Payments = sqliteTable(
     paymentIntentUnique: uniqueIndex("monetization_x402_payments_payment_intent_unique").on(table.paymentIntentId),
     createdAtIdx: index("monetization_x402_payments_created_at_idx").on(table.createdAt),
     payerIdx: index("monetization_x402_payments_payer_idx").on(table.payer)
+  })
+);
+
+/**
+ * Reusable variables and secrets referenced as {{var.NAME}} or {{secret.NAME}}
+ * in raw Caddy JSON and request headers (issue #429). Plain variables store
+ * their value in `value`; secrets store AES-256-GCM ciphertext (`enc:v1:...`)
+ * in `secretValue` so configuration exports seal only secrets and diffs keep
+ * plain variables readable while masking secrets.
+ */
+export const configVariables = sqliteTable(
+  "config_variables",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    name: text("name").notNull(),
+    isSecret: integer("isSecret", { mode: "boolean" }).notNull().default(false),
+    value: text("value"),
+    secretValue: text("secretValue"),
+    description: text("description"),
+    createdBy: integer("createdBy").references(() => users.id, { onDelete: "set null" }),
+    createdAt: text("createdAt").notNull(),
+    updatedAt: text("updatedAt").notNull()
+  },
+  (table) => ({
+    nameUnique: uniqueIndex("config_variables_name_unique").on(table.name)
   })
 );

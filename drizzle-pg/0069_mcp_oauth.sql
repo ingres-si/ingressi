@@ -23,6 +23,7 @@ CREATE TABLE "mcp_oauth_codes" (
 	"codeChallenge" text NOT NULL,
 	"scopes" text NOT NULL,
 	"resource" text NOT NULL,
+	"familyId" text NOT NULL,
 	"createdAt" text NOT NULL,
 	"expiresAt" text NOT NULL,
 	"consumedAt" text

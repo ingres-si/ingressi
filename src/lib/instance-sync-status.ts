@@ -21,6 +21,7 @@ import {
   accessLists,
   caCertificates,
   certificates,
+  configVariables,
   issuedClientCertificates,
   l4ProxyHosts,
   wafRuleExclusions,
@@ -77,7 +78,7 @@ function decryptStrings(value: unknown): unknown {
 
 /** This slave's stored copy of the synced configuration, secrets decrypted, in the payload's shape. */
 async function readStoredSyncContent(): Promise<SyncFingerprintContent> {
-  const [certificateRows, caRows, issuedRows, listRows, entryRows, ruleRows, hostRows, l4Rows, wafExclusionRows] = await Promise.all([
+  const [certificateRows, caRows, issuedRows, listRows, entryRows, ruleRows, hostRows, l4Rows, wafExclusionRows, configVariableRows] = await Promise.all([
     appDb.select().from(certificates).orderBy(certificates.id),
     appDb.select().from(caCertificates).orderBy(caCertificates.id),
     appDb.select().from(issuedClientCertificates).orderBy(issuedClientCertificates.id),
@@ -87,6 +88,7 @@ async function readStoredSyncContent(): Promise<SyncFingerprintContent> {
     appDb.select().from(proxyHosts).orderBy(proxyHosts.id),
     appDb.select().from(l4ProxyHosts).orderBy(l4ProxyHosts.id),
     appDb.select().from(wafRuleExclusions).orderBy(wafRuleExclusions.id),
+    appDb.select().from(configVariables).orderBy(configVariables.id),
   ]);
   const settings: Record<string, unknown> = {};
   for (const key of SYNC_FINGERPRINT_SETTING_KEYS) {
@@ -107,6 +109,10 @@ async function readStoredSyncContent(): Promise<SyncFingerprintContent> {
       proxyHosts: hostRows,
       l4ProxyHosts: l4Rows,
       wafRuleExclusions: wafExclusionRows,
+      configVariables: configVariableRows.map((row) => ({
+        ...row,
+        secretValue: row.secretValue ? (decryptStrings(row.secretValue) as string) : row.secretValue,
+      })),
     },
   };
 }

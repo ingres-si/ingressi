@@ -6,7 +6,7 @@
 services:
   postgres:
     container_name: ingressi-postgres
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: ingressi
       POSTGRES_PASSWORD: "test-postgres-password-2026"
@@ -16,7 +16,7 @@ services:
       # and so the database created at init, gets them.
       POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql
     networks:
       - postgres-network
     healthcheck:

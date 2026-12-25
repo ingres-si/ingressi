@@ -95,7 +95,7 @@ describe('WAF settings page', () => {
   it('lists hosts by mode and exclusions with scope, reason and author', () => {
     const html = render(data());
     expect(html).toContain('Blocking on 1 host, detection only on 1 host');
-    expect(html).toContain('Core Rule Set 4.25');
+    expect(html).toContain('Core Rule Set 4.30');
     expect(html).toContain('Runbook pages quote SQL queries');
     expect(html).toContain('ARGS:content');
     expect(html).toContain('aria-label="Remove exclusion of rule 942100 on wiki.example.com"');

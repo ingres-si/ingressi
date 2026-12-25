@@ -83,13 +83,14 @@ export function protectedResourceMetadata() {
 }
 
 /** The RFC 8414 document. `iss` is echoed in authorization responses (RFC 9207). */
-export function authorizationServerMetadata() {
+export function authorizationServerMetadata(settings?: Pick<McpSettings, "allowDynamicRegistration">) {
   const issuer = issuerUrl();
+  const registrationEnabled = settings?.allowDynamicRegistration !== false;
   return {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
     token_endpoint: `${issuer}/api/oauth/token`,
-    registration_endpoint: `${issuer}/api/oauth/register`,
+    ...(registrationEnabled ? { registration_endpoint: `${issuer}/api/oauth/register` } : {}),
     revocation_endpoint: `${issuer}/api/oauth/revoke`,
     service_documentation: documentationUrl("documentation/mcp.md"),
     scopes_supported: [...MCP_ADVERTISED_SCOPES],

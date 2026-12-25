@@ -533,7 +533,7 @@ The **node id** is `INGRESSI_NODE_ID` (letters, digits, `.`, `_`, `-`, up to 64;
 
 ### Deploy
 
-`docker-compose.postgres.yml` is an override of `docker-compose.yml`: PostgreSQL 17 next to the stack (C collation, a health check, the `postgres-data` volume, `max_connections` 200, reachable only on the compose network), the web service on it, and a second replica, `web-2`, started by the `replicas` profile.
+`docker-compose.postgres.yml` is an override of `docker-compose.yml`: PostgreSQL 19 next to the stack (C collation, a health check, the `postgres-data` volume, `max_connections` 200, reachable only on the compose network), the web service on it, and a second replica, `web-2`, started by the `replicas` profile.
 
 1. Run one replica on PostgreSQL first: set `POSTGRES_PASSWORD` in `.env` (letters and digits, it goes into a URL: `openssl rand -hex 32`) and start with the override, as in [PostgreSQL](../../documentation/postgresql.md#a-fresh-install). An existing install is copied from SQLite first ([Moving an existing install](../../documentation/postgresql.md#moving-an-existing-install)).
 
@@ -564,7 +564,7 @@ A third replica is a copy of `web-2` in your own override file: another service 
             │ leader   │                      │ follower │
             └────┬─────┘                      └────┬─────┘
                  └────────────────┬────────────────┘
-                           PostgreSQL 17
+                           PostgreSQL 19
 
    every replica mounts caddy-logs, acme-ca and geoip-data; each has a data volume of its own
 ```

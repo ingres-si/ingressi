@@ -10,6 +10,7 @@ import { StatusDot } from "@/components/ui/StatusDot";
 import { AddButton, EditorCard, Field, FieldError, RemoveButton, TextField, ToggleRow, useEditor, useFieldProps } from "./fields";
 import { NativeSelect, SelectField } from "./controls";
 import { NameAndTagsCard } from "./RoutingSection";
+import { HeadersEditor } from "./HeadersEditor";
 import { REDIRECT_STATUSES, rowKey, type RedirectStatus } from "./model";
 import { ManagedCertificateSheet } from "@/components/certificates/ManagedCertificateSheet";
 import { describeChallenge, effectiveChallenge } from "@/src/lib/dns-provider-choice";
@@ -196,7 +197,7 @@ export function CertificateSection() {
 }
 
 export function HeadersSection() {
-  const { form, update } = useEditor();
+  const { form, update, data } = useEditor();
   return (
     <>
       <EditorCard id="hsts" title="Strict Transport Security">
@@ -219,14 +220,26 @@ export function HeadersSection() {
           />
         </div>
       </EditorCard>
-      <EditorCard id="response-headers" title="Other headers">
-        <p className="-mt-2 m-0 text-[13px] text-muted-foreground">
-          Set them in{" "}
-          <a href="#advanced" className="text-brand underline-offset-4 hover:underline">
-            Advanced, Raw Caddy JSON
-          </a>
-          .
-        </p>
+      <EditorCard
+        id="host-headers"
+        title="Request and response headers"
+        was="headers"
+        description={
+          <>
+            Applied to every route of this host. Path-based routes can override or remove them. Manage reusable values in{" "}
+            <Link href="/settings/variables" className="text-brand underline-offset-4 hover:underline">
+              Variables and secrets
+            </Link>
+            .
+          </>
+        }
+      >
+        <HeadersEditor
+          idPrefix="f-host-hdr"
+          headers={form.headers}
+          onChange={(headers) => update((f) => ({ ...f, headers }))}
+          isAdmin={data.isAdmin}
+        />
       </EditorCard>
     </>
   );
@@ -456,11 +469,20 @@ export function AdvancedSection() {
         id="raw-json"
         title="Raw Caddy JSON"
         description={
-          data.isAdmin
-            ? undefined
-            : data.host?.customPreHandlersJson || data.host?.customReverseProxyJson
-              ? "Only administrators can change custom Caddy JSON. This host has some, so only administrators can add an upstream or another destination to it."
-              : "Only administrators can change custom Caddy JSON."
+          data.isAdmin ? (
+            <>
+              JSON string values may reference <span className="num">{`{{var.NAME}}`}</span> and{" "}
+              <span className="num">{`{{secret.NAME}}`}</span> from{" "}
+              <Link href="/settings/variables" className="text-brand underline-offset-4 hover:underline">
+                Variables and secrets
+              </Link>
+              .
+            </>
+          ) : data.host?.customPreHandlersJson || data.host?.customReverseProxyJson ? (
+            "Only administrators can change custom Caddy JSON. This host has some, so only administrators can add an upstream or another destination to it."
+          ) : (
+            "Only administrators can change custom Caddy JSON."
+          )
         }
       >
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-x-5 gap-y-3">

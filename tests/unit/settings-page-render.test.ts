@@ -201,6 +201,24 @@ describe('Certificate settings page', () => {
     return decode(renderToStaticMarkup(createElement(CertificateSettingsClient, props)));
   }
 
+  it('shows the certificate key type, P-384 by default and the saved one otherwise', () => {
+    const fallback = render();
+    expect(fallback).toContain('id="settings-acme-key-type"');
+    expect(fallback).toMatch(/role="group" aria-label="Key type"/);
+    for (const label of ['ECDSA P-384 (default)', 'RSA 4096']) expect(fallback).toContain(`>${label}</button>`);
+    expect(fallback).not.toMatch(/P-256|RSA 2048/);
+    expect(fallback).toContain('<input type="hidden" name="keyType" value="p384"/>');
+    expect(fallback).toMatch(/aria-pressed="true"[^>]*>ECDSA P-384 \(default\)</);
+
+    const saved = render({ acme: { keyType: 'rsa4096' } });
+    expect(saved).toContain('<input type="hidden" name="keyType" value="rsa4096"/>');
+    expect(saved).toMatch(/aria-pressed="true"[^>]*>RSA 4096</);
+
+    for (const stale of ['p256', 'rsa2048', 'ed25519']) {
+      expect(render({ acme: { keyType: stale as any } })).toContain('<input type="hidden" name="keyType" value="p384"/>');
+    }
+  });
+
   it('holds the CA, the contact e-mail, DNS-01 providers and resolvers, and certificate storage', () => {
     const html = render();
     expect(html).toMatch(/<h1[^>]*>Certificate settings/);
@@ -356,6 +374,27 @@ describe('Analytics settings page', () => {
 
   it('warns that analytics stop while the access log is off', () => {
     expect(render({ logging: { enabled: false, format: 'json' } })).toContain('Traffic analytics get no new requests while access logging is off.');
+  });
+
+  it('renders redacted header and query parameter inputs with defaults or stored values', () => {
+    const withDefaults = render({ logging: { enabled: true, format: 'json' } });
+    expect(withDefaults).toContain('Redacted headers');
+    expect(withDefaults).toContain('Private-Token');
+    expect(withDefaults).toContain('Redacted query parameters');
+    expect(withDefaults).toContain('access_token');
+
+    const withCustom = render({
+      logging: {
+        enabled: true,
+        format: 'json',
+        redacted_headers: ['X-My-Secret'],
+        redacted_query_params: ['my_tok'],
+      },
+    });
+    expect(withCustom).toContain('X-My-Secret');
+    expect(withCustom).not.toContain('Private-Token');
+    expect(withCustom).toContain('my_tok');
+    expect(withCustom).not.toContain('access_token');
   });
 });
 

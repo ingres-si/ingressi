@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getClientIp } from "@/src/lib/client-ip";
 import { getMcpSettings } from "@/src/lib/mcp/config";
 import { OAuthError, revokeToken } from "@/src/lib/mcp/oauth";
-import { authenticateOAuthClient, oauthErrorResponse, readOAuthParams } from "@/src/lib/mcp/oauth-http";
+import {
+  authenticateOAuthClient,
+  enforceOAuthRateLimit,
+  mcpOAuthRevokeLimiter,
+  oauthErrorResponse,
+  readOAuthParams,
+} from "@/src/lib/mcp/oauth-http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,6 +22,12 @@ export async function POST(request: NextRequest) {
   try {
     const settings = await getMcpSettings();
     if (!settings.enabled) throw new OAuthError("invalid_request", "The MCP server is disabled", 404);
+
+    await enforceOAuthRateLimit(
+      mcpOAuthRevokeLimiter,
+      getClientIp(request.headers),
+      "Too many revocation requests from this address"
+    );
 
     const params = await readOAuthParams(request);
     const token = params.token;

@@ -6,7 +6,7 @@
 #                      and drop databases (required: the PostgreSQL suite is
 #                      part of the run, never skipped). For example:
 #                        docker run -d --rm -p 5432:5432 -e POSTGRES_PASSWORD=test \
-#                          -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:17-alpine
+#                          -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:19-alpine
 #                        TEST_DATABASE_URL=postgres://postgres:test@localhost:5432/postgres
 #   E2E=1              also run the Playwright suite (it starts the Docker stack).
 

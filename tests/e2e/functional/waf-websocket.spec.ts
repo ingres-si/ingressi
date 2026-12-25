@@ -1,24 +1,22 @@
 /**
- * Functional regression test for issue #195: "Websockets mangled by WAF".
+ * WebSockets behind the WAF.
  *
- * When WAF (coraza) is enabled on a proxy host, WebSocket connections used to be
- * corrupted into a raw "HTTP/0.9" response: the coraza middleware wraps the
- * response writer to inspect the upstream response, and that wrapper broke the
- * `101 Switching Protocols` connection hijack, leaking the upstream body out
- * without any HTTP status line. The fix routes WebSocket upgrades AROUND the WAF
- * handler entirely (allow_websocket defaults to true), so the handshake reaches
- * the upstream untouched.
+ * Issue #195: Coraza's response wrapper used to break the `101 Switching
+ * Protocols` connection hijack, corrupting the handshake into a raw "HTTP/0.9"
+ * response, so upgrade requests were routed around the WAF. coraza-caddy now
+ * passes the handshake and the hijack through, and the WAF inspects every
+ * request, upgrade handshakes included.
  *
  * Upstream: traefik/whoami exposes a WebSocket echo endpoint at /echo.
  * Domain: func-waf-ws.test
  */
 import { test, expect } from '@playwright/test';
 import { createProxyHost } from '../../helpers/proxy-api';
-import { httpGet, waitForRoute, wsHandshake } from '../../helpers/http';
+import { httpGet, waitForRoute, wsEcho, wsHandshake } from '../../helpers/http';
 
 const DOMAIN = 'func-waf-ws.test';
 
-test.describe.serial('WAF + WebSocket (issue #195)', () => {
+test.describe.serial('WAF + WebSocket', () => {
   test('setup: create proxy host with WAF enabled, websocket-capable upstream', async ({ page }) => {
     await createProxyHost(page, {
       name: 'Functional WAF WebSocket Test',
@@ -45,10 +43,28 @@ test.describe.serial('WAF + WebSocket (issue #195)', () => {
     expect(res.status).toBe(200);
   });
 
-  test('WAF still blocks attacks on the same host (bypass is scoped to WS upgrades only)', async () => {
-    // XSS <script> tag — CRS rule 941xxx. Proves the WebSocket bypass did not
-    // disable WAF inspection for normal (non-upgrade) requests.
+  test('messages flow over a WebSocket through the WAF', async () => {
+    const res = await wsEcho(DOMAIN, '/echo', 'ingressi-waf-ws');
+    expect(res.statusCode).toBe(101);
+    expect(res.message).toBe('ingressi-waf-ws');
+  });
+
+  test('WAF blocks attacks on the same host', async () => {
+    // XSS <script> tag — CRS rule 941xxx.
     const res = await httpGet(DOMAIN, '/page?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E');
     expect(res.status).toBe(403);
+  });
+
+  test('requests with WebSocket upgrade headers are inspected too', async () => {
+    const upgrade = { Connection: 'Upgrade', Upgrade: 'websocket' };
+    for (const path of ['/page?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E', "/?id=1%27%20OR%201%3D1--"]) {
+      const res = await httpGet(DOMAIN, path, upgrade);
+      expect(res.status, path).toBe(403);
+    }
+  });
+
+  test('a WebSocket handshake carrying an attack is blocked', async () => {
+    const res = await wsHandshake(DOMAIN, '/echo?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E');
+    expect(res.statusCode, `handshake response: ${JSON.stringify(res.raw)}`).toBe(403);
   });
 });

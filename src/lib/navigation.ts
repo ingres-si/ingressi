@@ -201,6 +201,7 @@ export const NAV_FOOTER: readonly NavEntry[] = [
     label: "Settings",
     pages: [
       { href: "/settings", label: "Settings", permission: "settings:read" },
+      { href: "/settings/variables", label: "Variables and secrets", permission: "settings:read" },
       { href: "/settings/ai", label: "AI settings", permission: "ai:read" },
     ],
   },

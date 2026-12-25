@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
-import { ArrowRight, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { getSessionAccess, requireUser } from "@/src/lib/auth";
 import { getUserById } from "@/src/lib/models/user";
 import {
@@ -14,6 +14,7 @@ import { getMcpSettings } from "@/src/lib/mcp/config";
 import { getClient } from "@/src/lib/mcp/oauth";
 import { describeScopes, scopeString } from "@/src/lib/mcp/scopes";
 import { BRAND_NAME } from "@/src/lib/brand";
+import { AuthorizeForm } from "./AuthorizeForm";
 
 export const dynamic = "force-dynamic";
 
@@ -158,34 +159,15 @@ export default async function AuthorizePage({
         </p>
       )}
 
-      <form method="POST" action="/api/oauth/authorize" className="mt-6 flex flex-col gap-2 sm:flex-row">
-        <input type="hidden" name="client_id" value={request.clientId} />
-        <input type="hidden" name="redirect_uri" value={request.redirectUri} />
-        <input type="hidden" name="response_type" value="code" />
-        <input type="hidden" name="code_challenge" value={request.codeChallenge} />
-        <input type="hidden" name="code_challenge_method" value="S256" />
-        <input type="hidden" name="scope" value={scopeString(request.scopes)} />
-        <input type="hidden" name="resource" value={request.resource} />
-        {request.state !== null && <input type="hidden" name="state" value={request.state} />}
-        {request.prompt.length > 0 && <input type="hidden" name="prompt" value={request.prompt.join(" ")} />}
-        <button
-          type="submit"
-          name="decision"
-          value="allow"
-          className="inline-flex h-9 flex-1 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Authorize
-          <ArrowRight className="size-4" aria-hidden="true" />
-        </button>
-        <button
-          type="submit"
-          name="decision"
-          value="deny"
-          className="inline-flex h-9 flex-1 items-center justify-center rounded-md border bg-background px-4 text-sm font-medium shadow-xs transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Cancel
-        </button>
-      </form>
+      <AuthorizeForm
+        clientId={request.clientId}
+        redirectUri={request.redirectUri}
+        codeChallenge={request.codeChallenge}
+        scope={scopeString(request.scopes)}
+        resource={request.resource}
+        state={request.state}
+        prompt={request.prompt.length > 0 ? request.prompt.join(" ") : null}
+      />
     </Shell>
   );
 }

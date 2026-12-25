@@ -6,6 +6,7 @@ import {
   toCertificatePickerOption,
 } from "@/src/lib/certificate-api";
 import { toEnvSlaveInstanceView } from "@/src/lib/instance-sync-view";
+import { toConfigVariableView } from "@/src/lib/models/config-variables";
 
 const certificate = {
   id: 7,
@@ -76,5 +77,35 @@ describe("browser secret boundaries", () => {
     expect(instancesPage).toMatch(
       /getEnvSlaveInstances\(\)\.map\(toEnvSlaveInstanceView\)/
     );
+  });
+
+  it("never leaks secretValue or extra columns from config variable views", () => {
+    const view = toConfigVariableView({
+      id: 9,
+      name: "UPSTREAM_TOKEN",
+      isSecret: true,
+      value: "should-never-appear",
+      secretValue: "enc:v1:secret-ciphertext-sentinel",
+      description: "Token",
+      createdBy: 1,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      futureSecret: "future-secret-sentinel",
+    } as Parameters<typeof toConfigVariableView>[0], 2);
+
+    const serialized = JSON.stringify(view);
+    expect(view.value).toBeNull();
+    expect(view.hasValue).toBe(true);
+    expect(view.usageCount).toBe(2);
+    expect(serialized).not.toContain("secret-ciphertext-sentinel");
+    expect(serialized).not.toContain("should-never-appear");
+    expect(serialized).not.toContain("future-secret-sentinel");
+
+    const variablesPage = readFileSync(
+      join(process.cwd(), "app/(dashboard)/settings/variables/page.tsx"),
+      "utf8"
+    );
+    expect(variablesPage).toContain("listConfigVariables()");
+    expect(variablesPage).not.toContain("listConfigVariableRows");
   });
 });

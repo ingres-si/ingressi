@@ -1,7 +1,7 @@
 -- The MCP authorization server (src/lib/mcp/oauth.ts): dynamically
 -- registered OAuth 2.1 clients, the scopes a user approved for one, the
 -- single-use authorization codes, and the access/refresh token pairs.
--- Only hashes of secrets and tokens are stored.
+-- Only PBKDF2-HMAC-SHA-256 digests of secrets and tokens are stored.
 CREATE TABLE `mcp_oauth_clients` (
 	`clientId` text PRIMARY KEY NOT NULL,
 	`clientSecretHash` text,
@@ -40,6 +40,7 @@ CREATE TABLE `mcp_oauth_codes` (
 	`codeChallenge` text NOT NULL,
 	`scopes` text NOT NULL,
 	`resource` text NOT NULL,
+	`familyId` text NOT NULL,
 	`createdAt` text NOT NULL,
 	`expiresAt` text NOT NULL,
 	`consumedAt` text,

@@ -75,7 +75,9 @@ test.describe.serial('Overview', () => {
     const section = page.getByRole('region', { name: 'Needs attention' });
     await expect(section).toBeVisible();
     if (view.items.length === 0) {
-      await expect(section.getByText('Nothing needs attention right now')).toBeVisible();
+      // Empty, the card is only its title row.
+      await expect(section.getByTestId('attention-empty')).toBeVisible();
+      await expect(section.getByTestId('attention-list')).toHaveCount(0);
     } else {
       // The page collects the list again, so an item may come or go in between; the first one is there.
       await expect(section.getByTestId('attention-list').getByRole('listitem').first()).toBeVisible();

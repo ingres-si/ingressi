@@ -28,11 +28,18 @@ vi.mock("../../src/lib/auth", () => ({
   checkSameOrigin: vi.fn(() => null),
 }));
 
+const mfaState = vi.hoisted(() => ({ required: false }));
+vi.mock("../../src/lib/mfa", () => ({
+  mfaEnrolmentRequired: vi.fn(async () => mfaState.required),
+}));
+
 import * as schema from "../../src/lib/db/schema";
+import { eq } from "drizzle-orm";
 import { POST as register } from "../../app/api/oauth/register/route";
 import { POST as authorizeDecision } from "../../app/api/oauth/authorize/route";
 import { POST as token } from "../../app/api/oauth/token/route";
 import { POST as revoke } from "../../app/api/oauth/revoke/route";
+import { GET as authServerMetadata } from "../../app/api/oauth/well-known/authorization-server/route";
 import {
   exchangeAuthorizationCode,
   getClient,
@@ -41,10 +48,17 @@ import {
   listClients,
   listConnections,
   revokeClient,
+  rotateRefreshToken,
   validateAccessToken,
 } from "../../src/lib/mcp/oauth";
+import {
+  mcpOAuthRegisterLimiter,
+  mcpOAuthRevokeLimiter,
+  mcpOAuthTokenLimiter,
+  readOAuthParams,
+} from "../../src/lib/mcp/oauth-http";
 import { parseAuthorizationRequest } from "../../src/lib/mcp/authorize";
-import { mcpResourceUrl } from "../../src/lib/mcp/config";
+import { mcpResourceUrl, saveMcpSettings } from "../../src/lib/mcp/config";
 import { adminAccess } from "../../src/lib/permissions";
 
 const BASE = "http://localhost:3000";
@@ -126,6 +140,10 @@ async function exchange(clientId: string, code: string, verifier: string) {
 }
 
 beforeEach(async () => {
+  mfaState.required = false;
+  await mcpOAuthRegisterLimiter.clear();
+  await mcpOAuthTokenLimiter.clear();
+  await mcpOAuthRevokeLimiter.clear();
   await ctx.db.delete(schema.mcpOAuthTokens);
   await ctx.db.delete(schema.mcpOAuthCodes);
   await ctx.db.delete(schema.mcpOAuthConsents);
@@ -274,11 +292,6 @@ describe("authorization code and tokens", () => {
     const validated = await validateAccessToken(accessToken);
     expect(validated).toMatchObject({ userId, clientId, resource: mcpResourceUrl(), scopes: ["mcp.write"] });
 
-    // The same code cannot be redeemed twice.
-    const replay = await exchange(clientId, code, verifier.verifier);
-    expect(replay.status).toBe(400);
-    expect(replay.body).toMatchObject({ error: "invalid_grant" });
-
     // Refresh rotates: a new pair, the old refresh token is single use.
     const refreshed = await token(
       formRequest("/api/oauth/token", {
@@ -304,6 +317,11 @@ describe("authorization code and tokens", () => {
     expect(reused.status).toBe(400);
     expect(await reused.json()).toMatchObject({ error: "invalid_grant" });
     expect(await validateAccessToken(rotated.access_token as string)).toBeNull();
+
+    // The same code cannot be redeemed twice.
+    const replay = await exchange(clientId, code, verifier.verifier);
+    expect(replay.status).toBe(400);
+    expect(replay.body).toMatchObject({ error: "invalid_grant" });
   });
 
   it("refuses a code redeemed with the wrong PKCE verifier", async () => {
@@ -568,7 +586,208 @@ describe("authorization code and tokens", () => {
     await ctx.db
       .update(schema.mcpOAuthTokens)
       .set({ accessExpiresAt: new Date(Date.now() - 1000).toISOString() })
-      .where((await import("drizzle-orm")).eq(schema.mcpOAuthTokens.accessTokenHash, hash));
+      .where(eq(schema.mcpOAuthTokens.accessTokenHash, hash));
     expect(await validateAccessToken(tokens.accessToken)).toBeNull();
+  });
+
+  it("rejects unsupported mcp.* scopes during dynamic client registration", async () => {
+    const response = await register(
+      jsonRequest("/api/oauth/register", {
+        client_name: "Bad scope client",
+        redirect_uris: ["https://app.example.com/callback"],
+        scope: "mcp.admin",
+      })
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_client_metadata" });
+  });
+
+  it("requires exact redirect_uri match on token exchange even for loopback ports", async () => {
+    const clientId = await registerClient();
+    const verifier = pkce();
+    const code = await authorize(clientId, verifier);
+
+    const response = await token(
+      formRequest("/api/oauth/token", {
+        grant_type: "authorization_code",
+        client_id: clientId,
+        code,
+        redirect_uri: "http://127.0.0.1:9999/callback",
+        code_verifier: verifier.verifier,
+      })
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("revokes the issued token family when a consumed authorization code is replayed", async () => {
+    const clientId = await registerClient();
+    const verifier = pkce();
+    const code = await authorize(clientId, verifier);
+
+    const first = await exchange(clientId, code, verifier.verifier);
+    expect(first.status).toBe(200);
+    const accessToken = first.body.access_token as string;
+    expect(await validateAccessToken(accessToken)).not.toBeNull();
+
+    const replay = await exchange(clientId, code, verifier.verifier);
+    expect(replay.status).toBe(400);
+    expect(replay.body).toMatchObject({ error: "invalid_grant" });
+    expect(await validateAccessToken(accessToken)).toBeNull();
+  });
+
+  it("refuses code exchange and refresh rotation for inactive accounts", async () => {
+    const clientId = await registerClient();
+    const verifier = pkce();
+    const code = await authorize(clientId, verifier);
+    const tokens = await issueTokensForGrant({
+      clientId,
+      userId,
+      scopes: ["mcp.read"],
+      resource: mcpResourceUrl(),
+    });
+
+    await ctx.db.update(schema.users).set({ status: "disabled" }).where(eq(schema.users.id, userId));
+
+    const client = await getClient(clientId);
+    await expect(
+      exchangeAuthorizationCode({
+        code,
+        client: client!,
+        redirectUri: "http://127.0.0.1:4321/callback",
+        codeVerifier: verifier.verifier,
+      })
+    ).rejects.toMatchObject({ error: "invalid_grant" });
+
+    await expect(
+      rotateRefreshToken({
+        refreshToken: tokens.refreshToken,
+        client: client!,
+      })
+    ).rejects.toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("blocks consent POST when MFA enrolment is required and supports JSON redirect responses", async () => {
+    const clientId = await registerClient();
+    const verifier = pkce();
+    const buildForm = () => {
+      const form = new FormData();
+      form.set("client_id", clientId);
+      form.set("redirect_uri", "http://127.0.0.1:4321/callback");
+      form.set("response_type", "code");
+      form.set("code_challenge", verifier.challenge);
+      form.set("code_challenge_method", "S256");
+      form.set("scope", "mcp.read");
+      form.set("resource", mcpResourceUrl());
+      form.set("state", "json-state");
+      form.set("decision", "allow");
+      return form;
+    };
+
+    mfaState.required = true;
+    const blocked = await authorizeDecision(
+      new NextRequest(`${BASE}/api/oauth/authorize`, {
+        method: "POST",
+        headers: { origin: BASE, accept: "application/json" },
+        body: buildForm(),
+      })
+    );
+    expect(blocked.status).toBe(403);
+    expect(blocked.headers.get("cache-control")).toBe("no-store");
+
+    mfaState.required = false;
+    const allowed = await authorizeDecision(
+      new NextRequest(`${BASE}/api/oauth/authorize`, {
+        method: "POST",
+        headers: { origin: BASE, accept: "application/json" },
+        body: buildForm(),
+      })
+    );
+    expect(allowed.status).toBe(200);
+    expect(allowed.headers.get("cache-control")).toBe("no-store");
+    const payload = (await allowed.json()) as { redirectTo: string };
+    const redirectUrl = new URL(payload.redirectTo);
+    expect(redirectUrl.origin).toBe("http://127.0.0.1:4321");
+    expect(redirectUrl.searchParams.get("state")).toBe("json-state");
+    expect(redirectUrl.searchParams.get("code")).toMatch(/^mcp_ac_/);
+  });
+
+  it("rejects duplicate form parameters and oversized chunked bodies without Content-Length", async () => {
+    const duplicate = new Request(`${BASE}/api/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "grant_type=authorization_code&client_id=a&client_id=b",
+    });
+    await expect(readOAuthParams(duplicate)).rejects.toMatchObject({ error: "invalid_request", status: 400 });
+
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(33_000).fill(0x61));
+        controller.close();
+      },
+    });
+    const chunked = new Request(`${BASE}/api/oauth/token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: oversizedStream,
+      // @ts-expect-error duplex is required by undici/Node for ReadableStream bodies
+      duplex: "half",
+    });
+    await expect(readOAuthParams(chunked)).rejects.toMatchObject({ error: "invalid_request", status: 413 });
+  });
+
+  it("rejects dual client authentication methods and mismatched auth methods", async () => {
+    const reg = await register(
+      jsonRequest("/api/oauth/register", {
+        client_name: "Basic only",
+        redirect_uris: ["https://app.example.com/callback"],
+        token_endpoint_auth_method: "client_secret_basic",
+      })
+    );
+    const { client_id, client_secret } = (await reg.json()) as { client_id: string; client_secret: string };
+    const basic = Buffer.from(`${encodeURIComponent(client_id)}:${encodeURIComponent(client_secret)}`).toString("base64");
+
+    // Dual: Basic header + client_secret in body.
+    const dual = await token(
+      new NextRequest(`${BASE}/api/oauth/token`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          authorization: `Basic ${basic}`,
+        },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_secret,
+          code: "mcp_ac_dummy",
+          redirect_uri: "https://app.example.com/callback",
+          code_verifier: "v".repeat(43),
+        }).toString(),
+      })
+    );
+    expect(dual.status).toBe(400);
+    expect(await dual.json()).toMatchObject({ error: "invalid_request" });
+
+    // Mismatched: client_secret_basic client attempting client_secret_post.
+    const mismatch = await token(
+      formRequest("/api/oauth/token", {
+        grant_type: "authorization_code",
+        client_id,
+        client_secret,
+        code: "mcp_ac_dummy",
+        redirect_uri: "https://app.example.com/callback",
+        code_verifier: "v".repeat(43),
+      })
+    );
+    expect(mismatch.status).toBe(401);
+    expect(await mismatch.json()).toMatchObject({ error: "invalid_client" });
+  });
+
+  it("omits registration_endpoint from authorization server metadata when registration is disabled", async () => {
+    await saveMcpSettings({ enabled: true, allowDynamicRegistration: false });
+    const response = await authServerMetadata();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const doc = (await response.json()) as Record<string, unknown>;
+    expect(doc.registration_endpoint).toBeUndefined();
   });
 });

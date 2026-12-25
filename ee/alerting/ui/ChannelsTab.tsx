@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 "use client";
 
-import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Send, Trash2 } from "lucide-react";
 import { AppDialog } from "@/components/ui/AppDialog";
@@ -34,13 +33,21 @@ import {
 } from "@/ee/alerting/types";
 import DigestSection from "@/ee/ai/ui/DigestSection";
 import type { DigestSettingsView } from "@/ee/ai/types";
-import { deleteAlertChannelAction, saveAlertChannelAction, setAlertChannelEnabledAction, testAlertChannelAction, testAlertChannelDraftAction } from "./actions";
+import {
+  deleteAlertChannelAction,
+  saveAlertChannelAction,
+  setAlertChannelDefaultAction,
+  setAlertChannelEnabledAction,
+  testAlertChannelAction,
+  testAlertChannelDraftAction,
+} from "./actions";
 import { channelDestination } from "./format";
 
 type Form = {
   name: string;
   type: ChannelType;
   enabled: boolean;
+  isDefault: boolean;
   host: string;
   port: string;
   secure: boolean;
@@ -67,6 +74,7 @@ const EMPTY_FORM: Form = {
   name: "",
   type: "email",
   enabled: true,
+  isDefault: false,
   host: "",
   port: "587",
   secure: false,
@@ -90,7 +98,7 @@ const EMPTY_FORM: Form = {
 };
 
 function formFromChannel(channel: AlertChannelView): Form {
-  const form: Form = { ...EMPTY_FORM, name: channel.name, type: channel.type, enabled: channel.enabled };
+  const form: Form = { ...EMPTY_FORM, name: channel.name, type: channel.type, enabled: channel.enabled, isDefault: channel.isDefault };
   if (channel.type === "email") {
     const config = channel.config as EmailChannelView;
     return { ...form, host: config.host, port: String(config.port), secure: config.secure, user: config.user ?? "", from: config.from, to: config.to.join(", ") };
@@ -190,9 +198,8 @@ type Props = {
 type TestOutcome = { ok: boolean; text: string; at: number };
 
 export default function ChannelsTab({ channels, rules, canWrite = true, digest = null, aiConfigured = false }: Props) {
-  const router = useRouter();
   const format = useFormat();
-  const [pending, startTransition] = useTransition();
+  const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState<AlertChannelView | null>(null);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Form>(EMPTY_FORM);
@@ -205,21 +212,22 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((previous) => ({ ...previous, [key]: value }));
   const stored = (key: string) => Boolean(editing && (editing.config as Record<string, unknown>)[key]);
-  const usedBy = (channel: AlertChannelView) => rules.filter((rule) => rule.channelIds.includes(channel.id)).length;
+  const usedBy = (channel: AlertChannelView) =>
+    rules.filter((rule) => rule.channelIds.includes(channel.id) || (channel.isDefault && rule.useDefaultChannels)).length;
   const failing = channels.filter((channel) => channel.enabled && channel.lastDeliveryError);
   const needle = search.trim().toLowerCase();
   // Name, type and destination.
   const matching = needle
     ? channels.filter((channel) => {
         const destination = channelDestination(channel);
-        return [channel.name, CHANNEL_TYPE_LABELS[channel.type], destination.target, destination.detail].some((text) => text.toLowerCase().includes(needle));
+        return [channel.name, CHANNEL_TYPE_LABELS[channel.type], destination.target, destination.detail, channel.isDefault ? "default" : ""].some((text) => text.toLowerCase().includes(needle));
       })
     : channels;
   const shown = paginate(matching, page);
 
   function openCreate() {
     setEditing(null);
-    setForm(EMPTY_FORM);
+    setForm({ ...EMPTY_FORM, isDefault: !channels.some((channel) => channel.isDefault) });
     setError(null);
     setDraftTest(null);
     setOpen(true);
@@ -233,15 +241,18 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
     setOpen(true);
   }
 
-  function save() {
+  async function save() {
+    if (busy) return;
     setError(null);
     const input = {
       name: form.name,
       enabled: form.enabled,
+      isDefault: form.isDefault,
       ...(editing ? {} : { type: form.type }),
       config: configFromForm(form),
     };
-    startTransition(async () => {
+    setBusy(true);
+    try {
       const result = await saveAlertChannelAction(editing?.id ?? null, input);
       if (!result.ok) {
         setError(result.error);
@@ -249,57 +260,94 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
       }
       toast.success(editing ? "Channel updated" : "Channel created");
       setOpen(false);
-      router.refresh();
-    });
+    } catch {
+      setError("Could not save the channel. Check the server connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   const [draftTest, setDraftTest] = useState<{ ok: boolean; text: string } | null>(null);
 
   /** Sends a test to the channel as the dialog has it, without saving. */
-  function sendDraftTest() {
+  async function sendDraftTest() {
+    if (busy) return;
     setError(null);
     setDraftTest(null);
     const input = { name: form.name || undefined, ...(editing ? {} : { type: form.type }), config: configFromForm(form) };
-    startTransition(async () => {
+    setBusy(true);
+    try {
       const result = await testAlertChannelDraftAction(editing?.id ?? null, input);
       setDraftTest(result.ok ? { ok: true, text: "Test notification sent. Check that it arrived." } : { ok: false, text: result.error });
-    });
+    } catch {
+      setDraftTest({ ok: false, text: "Could not send test notification. Check the server connection and try again." });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function sendTest(channel: AlertChannelView) {
+  async function sendTest(channel: AlertChannelView) {
+    if (busy) return;
     setTesting(channel.id);
-    startTransition(async () => {
+    setBusy(true);
+    try {
       const result = await testAlertChannelAction(channel.id);
       const at = Date.now();
       setTests((current) => ({
         ...current,
         [channel.id]: result.ok ? { ok: true, text: "delivered", at } : { ok: false, text: result.error, at },
       }));
-      setTesting(null);
       if (result.ok) toast.success(`Test notification sent to "${channel.name}"`);
       else toast.error(result.error);
-      router.refresh();
-    });
+    } catch {
+      toast.error("Could not send test notification. Check the server connection and try again.");
+    } finally {
+      setTesting(null);
+      setBusy(false);
+    }
   }
 
-  function setEnabled(channel: AlertChannelView, enabled: boolean) {
-    startTransition(async () => {
+  async function setEnabled(channel: AlertChannelView, enabled: boolean) {
+    if (busy) return;
+    setBusy(true);
+    try {
       const result = await setAlertChannelEnabledAction(channel.id, enabled);
       if (!result.ok) toast.error(result.error);
-      router.refresh();
-    });
+    } catch {
+      toast.error("Could not update the channel. Check the server connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function remove() {
-    if (!confirmDelete) return;
+  async function setDefault(channel: AlertChannelView, isDefault: boolean) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await setAlertChannelDefaultAction(channel.id, isDefault);
+      if (result.ok) toast.success(isDefault ? `"${channel.name}" set as default channel` : `"${channel.name}" removed from default channels`);
+      else toast.error(result.error);
+    } catch {
+      toast.error("Could not update the channel. Check the server connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!confirmDelete || busy) return;
     const channel = confirmDelete;
-    startTransition(async () => {
+    setBusy(true);
+    try {
       const result = await deleteAlertChannelAction(channel.id);
       if (result.ok) toast.success("Channel deleted");
       else toast.error(result.error);
       setConfirmDelete(null);
-      router.refresh();
-    });
+    } catch {
+      toast.error("Could not delete the channel. Check the server connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -376,6 +424,7 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
                 <TableHead scope="col">Destination</TableHead>
                 <TableHead scope="col">Used by</TableHead>
                 <TableHead scope="col">Last delivery</TableHead>
+                <TableHead scope="col">Default</TableHead>
                 <TableHead scope="col">Enabled</TableHead>
                 {canWrite && (
                   <TableHead scope="col">
@@ -393,7 +442,17 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
                   <TableRow key={channel.id} className="align-top">
                     <TableCell className="py-3">
                       <span className="flex flex-col gap-0.5">
-                        <span className="font-semibold">{channel.name}</span>
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold">{channel.name}</span>
+                          {channel.isDefault && (
+                            <span
+                              className="rounded-full border border-line2 px-1.5 text-[11px] leading-4 text-muted-foreground"
+                              title="Notified automatically by rules set to Default channels"
+                            >
+                              Default
+                            </span>
+                          )}
+                        </span>
                         <span className="text-xs text-soft">{CHANNEL_TYPE_LABELS[channel.type]}</span>
                       </span>
                     </TableCell>
@@ -430,8 +489,20 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
                     <TableCell className="py-3">
                       {canWrite ? (
                         <Switch
+                          checked={channel.isDefault}
+                          disabled={busy}
+                          onCheckedChange={(checked) => setDefault(channel, checked)}
+                          aria-label={`Default: ${channel.name}`}
+                        />
+                      ) : (
+                        <span className="text-muted-foreground">{channel.isDefault ? "Yes" : "No"}</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="py-3">
+                      {canWrite ? (
+                        <Switch
                           checked={channel.enabled}
-                          disabled={pending}
+                          disabled={busy}
                           onCheckedChange={(checked) => setEnabled(channel, checked)}
                           aria-label={`Enabled: ${channel.name}`}
                         />
@@ -445,7 +516,7 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
                           <Button
                             variant="secondary"
                             size="sm"
-                            disabled={pending}
+                            disabled={busy}
                             onClick={() => sendTest(channel)}
                           >
                             <Send /> {testing === channel.id ? "Sending…" : "Send test"}
@@ -464,7 +535,7 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
                             size="icon-sm"
                             title="Delete"
                             aria-label={`Delete channel ${channel.name}`}
-                            disabled={pending}
+                            disabled={busy}
                             onClick={() => setConfirmDelete(channel)}
                           >
                             <Trash2 />
@@ -488,10 +559,10 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
         title={editing ? `Edit channel "${editing.name}"` : "Add channel"}
         submitLabel={editing ? "Save" : "Create"}
         onSubmit={save}
-        isSubmitting={pending}
+        isSubmitting={busy}
         maxWidth="md"
         extraAction={
-          <Button type="button" variant="outline" onClick={sendDraftTest} disabled={pending}>
+          <Button type="button" variant="outline" onClick={sendDraftTest} disabled={busy}>
             Send test
           </Button>
         }
@@ -642,6 +713,15 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
             </>
           )}
 
+          <div className="flex flex-col gap-1">
+            <label className="flex items-center gap-2 text-sm">
+              <Switch checked={form.isDefault} onCheckedChange={(checked) => set("isDefault", checked)} />
+              Use as default channel
+            </label>
+            <p className="pl-[42px] text-xs text-muted-foreground">
+              Automatically notified by built-in rules and any rule set to Default channels.
+            </p>
+          </div>
           <label className="flex items-center gap-2 text-sm">
             <Switch checked={form.enabled} onCheckedChange={(checked) => set("enabled", checked)} />
             Enabled
@@ -665,7 +745,7 @@ export default function ChannelsTab({ channels, rules, canWrite = true, digest =
         title={`Delete channel "${confirmDelete?.name ?? ""}"?`}
         submitLabel="Delete"
         onSubmit={remove}
-        isSubmitting={pending}
+        isSubmitting={busy}
       >
         <p className="text-sm text-muted-foreground">Rules must stop notifying the channel before it can be deleted.</p>
       </AppDialog>

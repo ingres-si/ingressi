@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/switch";
 import { ChipInput, EditorCard, FieldError, TextField, ToggleRow, AddButton, useEditor, useFieldProps } from "./fields";
 import { LbFields, UpstreamRows } from "./controls";
-import { emptyLb, LB_POLICIES, rowKey, serializeUpstreams, type LocationRuleRow } from "./model";
+import { HeadersEditor } from "./HeadersEditor";
+import { emptyHeadersForm, emptyLb, headersFormCount, LB_POLICIES, rowKey, serializeUpstreams, type LocationRuleRow } from "./model";
 import { normalizeDomainInput } from "./validate";
 import { Input } from "@/components/ui/input";
 
@@ -45,33 +46,83 @@ export function NameAndTagsCard() {
 }
 
 function RouteEditor({ rule, index, onChange, onRemove }: { rule: LocationRuleRow; index: number; onChange: (rule: LocationRuleRow) => void; onRemove: () => void }) {
+  const { data } = useEditor();
   const pathProps = useFieldProps(`f-route-${index}-path`);
+  const stripProps = useFieldProps(`f-route-${index}-strip`);
+  const headerCount = headersFormCount(rule.headers);
+  const [headersOpen, setHeadersOpen] = useState(headerCount > 0);
   return (
     <div className="flex flex-col gap-3 px-5 pb-4 pt-1">
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={`f-route-${index}-path`} className="text-[13px] font-medium">
-          Path
-        </label>
-        <Input {...pathProps} value={rule.path} placeholder="/api/*" className="num max-w-sm" autoComplete="off" onChange={(event) => onChange({ ...rule, path: event.target.value })} />
-        <FieldError id={`f-route-${index}-path`} />
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-4">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`f-route-${index}-path`} className="text-[13px] font-medium">
+            Path
+          </label>
+          <Input {...pathProps} value={rule.path} placeholder="/api/*" className="num" autoComplete="off" onChange={(event) => onChange({ ...rule, path: event.target.value })} />
+          <FieldError id={`f-route-${index}-path`} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={`f-route-${index}-strip`} className="text-[13px] font-medium">
+            Strip path prefix
+          </label>
+          <Input {...stripProps} value={rule.stripPrefix} placeholder="/api" className="num" autoComplete="off" onChange={(event) => onChange({ ...rule, stripPrefix: event.target.value })} />
+          <p className="m-0 text-xs text-soft">Optional. Removed after WAF, access lists, and auth.</p>
+          <FieldError id={`f-route-${index}-strip`} />
+        </div>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-[13px] font-medium">Upstreams</span>
-        <UpstreamRows rows={rule.upstreams} onChange={(upstreams) => onChange({ ...rule, upstreams })} idOf={(upstream) => `f-route-${index}-up-${upstream}`} />
-      </div>
+
       <div className="rounded-xl border border-line px-4">
         <ToggleRow
-          id={`f-route-${index}-lb-enabled`}
-          label="Own load balancing"
-          checked={rule.lb.enabled}
-          onChange={(enabled) => onChange({ ...rule, lb: { ...rule.lb, enabled } })}
+          id={`f-route-${index}-inherit`}
+          label="Use host's main upstreams"
+          description="Routes matching requests to the host's own upstreams and load balancer."
+          checked={rule.inheritUpstreams}
+          onChange={(inheritUpstreams) => onChange({ ...rule, inheritUpstreams })}
         />
-        {rule.lb.enabled && (
-          <div className="pb-4">
-            <LbFields lb={rule.lb} onChange={(lb) => onChange({ ...rule, lb })} idPrefix={`f-route-${index}-lb`} />
+      </div>
+
+      {!rule.inheritUpstreams && (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[13px] font-medium">Upstreams</span>
+            <UpstreamRows rows={rule.upstreams} onChange={(upstreams) => onChange({ ...rule, upstreams })} idOf={(upstream) => `f-route-${index}-up-${upstream}`} />
+          </div>
+          <div className="rounded-xl border border-line px-4">
+            <ToggleRow
+              id={`f-route-${index}-lb-enabled`}
+              label="Own load balancing"
+              checked={rule.lb.enabled}
+              onChange={(enabled) => onChange({ ...rule, lb: { ...rule.lb, enabled } })}
+            />
+            {rule.lb.enabled && (
+              <div className="pb-4">
+                <LbFields lb={rule.lb} onChange={(lb) => onChange({ ...rule, lb })} idPrefix={`f-route-${index}-lb`} />
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      <div className="rounded-xl border border-line px-4">
+        <ToggleRow
+          id={`f-route-${index}-hdr-toggle`}
+          label={headerCount > 0 ? `Per-path headers (${headerCount})` : "Per-path headers"}
+          description="Merged on top of the host's headers for this path."
+          checked={headersOpen}
+          onChange={setHeadersOpen}
+        />
+        {headersOpen && (
+          <div className="border-t border-line pb-4 pt-3">
+            <HeadersEditor
+              idPrefix={`f-route-${index}-hdr`}
+              headers={rule.headers}
+              onChange={(headers) => onChange({ ...rule, headers })}
+              isAdmin={data.isAdmin}
+            />
           </div>
         )}
       </div>
+
       <div>
         <button type="button" onClick={onRemove} className="text-[13px] text-bad underline-offset-4 hover:underline">
           Remove route {rule.path.trim() || index + 1}
@@ -82,11 +133,23 @@ function RouteEditor({ rule, index, onChange, onRemove }: { rule: LocationRuleRo
 }
 
 function routeSummary(rule: LocationRuleRow): string {
-  const count = rule.upstreams.filter((row) => row.address.trim()).length;
-  const upstreams = `${count} ${count === 1 ? "upstream" : "upstreams"}`;
-  if (!rule.lb.enabled) return `${upstreams} · random, no health checks`;
-  const policy = LB_POLICIES.find((entry) => entry.value === rule.lb.policy)?.label.toLowerCase() ?? rule.lb.policy;
-  return `${upstreams} · own policy: ${policy}${rule.lb.active.enabled ? `, active checks${rule.lb.active.uri ? ` on ${rule.lb.active.uri}` : ""}` : ""}`;
+  const parts: string[] = [];
+  if (rule.inheritUpstreams) {
+    parts.push("Host upstreams");
+  } else {
+    const count = rule.upstreams.filter((row) => row.address.trim()).length;
+    parts.push(`${count} ${count === 1 ? "upstream" : "upstreams"}`);
+    if (!rule.lb.enabled) {
+      parts.push("random, no health checks");
+    } else {
+      const policy = LB_POLICIES.find((entry) => entry.value === rule.lb.policy)?.label.toLowerCase() ?? rule.lb.policy;
+      parts.push(`own policy: ${policy}${rule.lb.active.enabled ? `, active checks${rule.lb.active.uri ? ` on ${rule.lb.active.uri}` : ""}` : ""}`);
+    }
+  }
+  if (rule.stripPrefix.trim()) parts.push(`strips ${rule.stripPrefix.trim()}`);
+  const headerCount = headersFormCount(rule.headers);
+  if (headerCount > 0) parts.push(`${headerCount} header ${headerCount === 1 ? "rule" : "rules"}`);
+  return parts.join(" · ");
 }
 
 function PathRoutesCard() {
@@ -103,7 +166,15 @@ function PathRoutesCard() {
       actions={
         <AddButton
           onClick={() => {
-            const rule: LocationRuleRow = { key: rowKey("loc"), path: "", upstreams: [{ key: rowKey("up"), scheme: "http://", address: "" }], lb: emptyLb() };
+            const rule: LocationRuleRow = {
+              key: rowKey("loc"),
+              path: "",
+              inheritUpstreams: false,
+              upstreams: [{ key: rowKey("up"), scheme: "http://", address: "" }],
+              lb: emptyLb(),
+              stripPrefix: "",
+              headers: emptyHeadersForm(),
+            };
             setRules((rules) => [...rules, rule]);
             setOpen((current) => new Set([...current, rule.key]));
           }}
@@ -128,7 +199,9 @@ function PathRoutesCard() {
                     <path d="M5 12h14M13 6l6 6-6 6" />
                   </svg>
                   <span className="flex min-w-0 flex-[1_1_240px] flex-col">
-                    <span className="num truncate text-[13px]">{serializeUpstreams(rule.upstreams).join(", ") || "No upstream yet"}</span>
+                    <span className="num truncate text-[13px]">
+                      {rule.inheritUpstreams ? "Host's main upstreams" : serializeUpstreams(rule.upstreams).join(", ") || "No upstream yet"}
+                    </span>
                     <span className="text-xs text-soft">{routeSummary(rule)}</span>
                   </span>
                   <button
@@ -229,14 +302,6 @@ export function RoutingSection() {
 
       <EditorCard id="protocols" title="Protocols">
         <div className="-mt-2 divide-y divide-line">
-          <ToggleRow
-            id="f-ws"
-            label="WebSockets"
-            was="allowWebsocket"
-            description="The WAF lets WebSocket upgrades through uninspected. WebSockets are proxied either way."
-            checked={form.allowWebsocket}
-            onChange={(allowWebsocket) => update((f) => ({ ...f, allowWebsocket }))}
-          />
           <ToggleRow
             id="f-preserve-host"
             label="Preserve Host header"

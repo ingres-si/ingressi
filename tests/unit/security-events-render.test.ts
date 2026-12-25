@@ -39,7 +39,7 @@ function data(overrides: Partial<SecurityPageData> = {}): SecurityPageData {
     range: { preset: '7d', start: START, end: START + 56 * STEP, step: STEP, buckets: 56, label: 'last 7 days', previousLabel: 'the week before' },
     rangeError: null,
     status: 'ok',
-    ruleSet: { crsLoaded: true, crsVersion: '4.25', paranoiaLevel: 1, inboundThreshold: 5, blocking: 7, detecting: 1, hosts: 9, exclusions: 3 },
+    ruleSet: { crsLoaded: true, crsVersion: '4.30', paranoiaLevel: 1, inboundThreshold: 5, blocking: 7, detecting: 1, hosts: 9, exclusions: 3 },
     summary: { mitigated: 9506, requests: 520_000, share: 9506 / 520_000, previousMitigated: 15_100, bySource: { waf: 5206, geo: 4300, access: 0, auth: 0, rate_limit: 0 } },
     series: [
       { key: 'waf', values: waf },
@@ -111,7 +111,7 @@ describe('Security events page', () => {
     const html = render(data());
     expect(html).toContain('>Security events</h1>');
     const page = text(html);
-    expect(page).toContain('OWASP Core Rule Set 4.25');
+    expect(page).toContain('OWASP Core Rule Set 4.30');
     expect(page).toContain('Paranoia level 1');
     expect(page).toContain('Anomaly threshold 5');
     expect(page).toContain('Blocking on 7 hosts, detection only on 1 host');
@@ -201,7 +201,7 @@ describe('Security events page', () => {
   it('says when analytics is off or ClickHouse does not answer', () => {
     const off = text(render(data({ status: 'disabled' })));
     expect(off).toContain('Analytics is off.');
-    expect(off).toContain('OWASP Core Rule Set 4.25');
+    expect(off).toContain('OWASP Core Rule Set 4.30');
     expect(off).not.toContain('Top rules');
     const down = render(data({ status: 'unavailable' }));
     expect(text(down)).toContain('ClickHouse did not answer.');
@@ -219,7 +219,7 @@ describe('Security events page', () => {
           sources: { total: 0, list: [] },
           hosts: { total: 0, list: [] },
           events: { list: [], page: 1, perPage: 50, hasMore: false, filterError: null },
-          ruleSet: { crsLoaded: true, crsVersion: '4.25', paranoiaLevel: 1, inboundThreshold: 5, blocking: 0, detecting: 0, hosts: 2, exclusions: 0 },
+          ruleSet: { crsLoaded: true, crsVersion: '4.30', paranoiaLevel: 1, inboundThreshold: 5, blocking: 0, detecting: 0, hosts: 2, exclusions: 0 },
         })
       )
     );

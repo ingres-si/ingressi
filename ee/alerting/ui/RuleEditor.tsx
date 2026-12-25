@@ -2,8 +2,7 @@
 "use client";
 
 import { HostMultiPicker } from "@/src/components/hosts/HostPicker";
-import { useMemo, useState, useTransition, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { AppDialog } from "@/components/ui/AppDialog";
 import { Banner } from "@/components/ui/Banner";
@@ -27,10 +26,12 @@ import {
   type RuleType,
 } from "@/ee/alerting/types";
 import { saveAlertRuleAction } from "./actions";
+import { Chip } from "./parts";
 
 export type HostChoice = { id: number; name: string; domains?: string[] };
 
 type ScopeKind = "all" | "hosts";
+type ChannelMode = "default" | "custom";
 
 type Form = {
   name: string;
@@ -49,6 +50,7 @@ type Form = {
   scope: ScopeKind;
   proxyHostIds: number[];
   forMinutes: string;
+  channelMode: ChannelMode;
   channelIds: number[];
   cooldownMinutes: string;
   notifyOnResolve: boolean;
@@ -73,6 +75,7 @@ function defaultForm(type: RuleType = "cert_expiring"): Form {
     scope: "all",
     proxyHostIds: [],
     forMinutes: "0",
+    channelMode: "default",
     channelIds: [],
     cooldownMinutes: "60",
     notifyOnResolve: true,
@@ -101,6 +104,7 @@ function formFromRule(rule: AlertRuleView): Form {
     scope: rule.scope.type,
     proxyHostIds: rule.scope.type === "hosts" ? rule.scope.proxyHostIds : [],
     forMinutes: String(rule.forMinutes ?? 0),
+    channelMode: rule.useDefaultChannels ? "default" : "custom",
     channelIds: rule.channelIds,
     cooldownMinutes: String(rule.cooldownMinutes),
     notifyOnResolve: rule.notifyOnResolve,
@@ -169,8 +173,7 @@ type Props = {
  * the form starts from `rule`.
  */
 export default function RuleEditor({ open, rule, onClose, channels, proxyHosts, aiConfigured }: Props) {
-  const router = useRouter();
-  const [pending, startTransition] = useTransition();
+  const [saving, setSaving] = useState(false);
   const [form, setForm] = useState<Form>(() => (rule ? formFromRule(rule) : defaultForm()));
   const [error, setError] = useState<string | null>(null);
 
@@ -178,9 +181,16 @@ export default function RuleEditor({ open, rule, onClose, channels, proxyHosts, 
   const scoped = SCOPED_RULE_TYPES.includes(form.type);
   const forDuration = FOR_DURATION_RULE_TYPES.includes(form.type);
   const hostNames = useMemo(() => new Map(proxyHosts.map((host) => [host.id, host.name])), [proxyHosts]);
+  const defaultChannels = useMemo(() => channels.filter((channel) => channel.isDefault), [channels]);
 
   function changeType(type: RuleType) {
-    setForm((previous) => ({ ...defaultForm(type), name: previous.name, channelIds: previous.channelIds, enabled: previous.enabled }));
+    setForm((previous) => ({
+      ...defaultForm(type),
+      name: previous.name,
+      channelMode: previous.channelMode,
+      channelIds: previous.channelIds,
+      enabled: previous.enabled,
+    }));
   }
 
   function toggleChannel(id: number, checked: boolean) {
@@ -190,26 +200,29 @@ export default function RuleEditor({ open, rule, onClose, channels, proxyHosts, 
     }));
   }
 
-
-  function save() {
+  async function save() {
+    if (saving) return;
     setError(null);
     if (scoped && form.scope === "hosts" && form.proxyHostIds.length === 0) {
       setError("Choose at least one proxy host, or watch all hosts.");
       return;
     }
+    const useDefaultChannels = form.channelMode === "default";
     const input = {
       name: form.name,
       ...(rule ? {} : { type: form.type }),
       enabled: form.enabled,
       params: paramsFromForm(form),
-      channelIds: form.channelIds,
+      useDefaultChannels,
+      channelIds: useDefaultChannels ? [] : form.channelIds,
       cooldownMinutes: Number(form.cooldownMinutes),
       ...(scoped ? { scope: form.scope === "hosts" ? { type: "hosts", proxyHostIds: form.proxyHostIds } : { type: "all" } } : {}),
       ...(forDuration ? { forMinutes: Number(form.forMinutes) } : {}),
       notifyOnResolve: form.notifyOnResolve,
       explain: form.explain,
     };
-    startTransition(async () => {
+    setSaving(true);
+    try {
       const result = await saveAlertRuleAction(rule?.id ?? null, input);
       if (!result.ok) {
         setError(result.error);
@@ -217,8 +230,11 @@ export default function RuleEditor({ open, rule, onClose, channels, proxyHosts, 
       }
       toast.success(rule ? "Rule updated" : "Rule created");
       onClose();
-      router.refresh();
-    });
+    } catch {
+      setError("Could not save the rule. Check the server connection and try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -228,7 +244,7 @@ export default function RuleEditor({ open, rule, onClose, channels, proxyHosts, 
       title={rule ? `Edit rule "${rule.name}"` : "New rule"}
       submitLabel={rule ? "Save" : "Create"}
       onSubmit={save}
-      isSubmitting={pending}
+      isSubmitting={saving}
       maxWidth="lg"
     >
       <div className="flex flex-col gap-5">
@@ -347,9 +363,39 @@ export default function RuleEditor({ open, rule, onClose, channels, proxyHosts, 
           />
         )}
 
-        <div className="flex flex-col gap-1.5">
-          <Label>Notify</Label>
-          {channels.length === 0 ? (
+        <div role="group" aria-labelledby="rule-notify-title" className="flex flex-col gap-2.5 rounded-xl border border-line p-3.5">
+          <span id="rule-notify-title" className="text-sm font-medium">
+            Notify
+          </span>
+          <SegmentedControl
+            size="sm"
+            label="Notification channels"
+            value={form.channelMode}
+            onChange={(value) => set("channelMode", value)}
+            options={[
+              { value: "default", label: "Default channels" },
+              { value: "custom", label: "Chosen channels" },
+            ]}
+          />
+          {form.channelMode === "default" ? (
+            defaultChannels.length === 0 ? (
+              <p className="text-[13px] text-muted-foreground">
+                No default channel is set yet. Mark a channel as default on the Channels tab and this rule will notify it automatically.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {defaultChannels.map((channel) => (
+                    <Chip key={channel.id} tone={channel.enabled && channel.lastDeliveryError ? "bad" : undefined}>
+                      {channel.name}
+                      {!channel.enabled && " (disabled)"}
+                    </Chip>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">Updates automatically whenever default channels change.</p>
+              </div>
+            )
+          ) : channels.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">
               No channels yet: its alerts are listed on the Open tab and under Needs attention only. Add a channel on the Channels tab.
             </p>

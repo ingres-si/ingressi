@@ -62,7 +62,7 @@ Permissions are evaluated on every request against the account's **current** rol
 | `list_groups` | `groups:read` | Forward-auth groups. |
 | `search` | any signed-in user | The command palette's search, filtered per group. |
 | `list_audit_events` | `audit_log:read` | The audit log with filters. |
-| `list_security_events` | `waf:read` | Blocked and mitigated requests from ClickHouse. |
+| `list_security_events` | `analytics:read` | Blocked and mitigated requests from ClickHouse. |
 | `query_traffic` | `analytics:read` | Traffic over a range, grouped by total, host, outcome or status. |
 | `get_caddy_status` | `settings:read` | Whether Caddy is reachable and the last apply. |
 | `create_proxy_host` / `update_proxy_host` / `delete_proxy_host` | `proxy_hosts:write` | Change HTTP hosts. |
@@ -83,10 +83,10 @@ Prompts are ready-made instructions: `review_proxy_host`, `triage_security_event
 ## Security
 
 - **Approval is per client and account.** The consent page names the client, the signed-in account, the redirect host and each scope. A loopback redirect adds a warning: a client on your own computer could be started by someone else.
-- **PKCE S256 is required**, every authorization code is single use and lives five minutes, and codes are bound to the client, redirect URI, scopes and resource.
+- **PKCE S256 is required**, every authorization code is single use and lives five minutes, and codes are bound to the client, redirect URI, scopes and resource. Replaying a consumed authorization code revokes the token family issued from it.
 - **A code is only issued when you submit the consent form.** Opening an authorization URL does not issue one, even for a client approved before, so another site cannot collect a code through the browser. `prompt=none` is answered with `consent_required`; refresh tokens keep repeat approvals rare.
 - **Access tokens are audience-bound** to `{BASE_URL}/api/mcp` and only hashes are stored. They live one hour; refresh tokens rotate and a reused refresh token revokes the whole grant. An MCP token is accepted only at `/api/mcp`: the REST API reads its own token table, so the two credentials never cross over.
-- **Redirect URIs are matched exactly**, except that a loopback redirect may use another port (RFC 8252). Registration accepts HTTPS or loopback HTTP only.
+- **Redirect URIs are matched exactly**, except that at authorization time a loopback redirect may use another port (RFC 8252). The token exchange must echo the exact `redirect_uri` sent to `/oauth/authorize`. Registration accepts HTTPS or loopback HTTP only.
 - **The Origin header is checked** on every request, which stops a web page on another origin from reaching a locally reachable instance (DNS rebinding).
 - **Discovery fetches nothing.** Client ID Metadata Documents are not supported, so a client-supplied URL never becomes a request from the instance; dynamic registration is the mechanism offered instead.
 - **Stored secrets are hashed with PBKDF2-HMAC-SHA-256 keyed by `SESSION_SECRET`.** The values are 256-bit random tokens and client secrets, not user passwords; the keyed, deliberately slow digest means a database copy alone does not allow offline testing. Rotating `SESSION_SECRET` invalidates existing MCP grants, and clients re-authorize.

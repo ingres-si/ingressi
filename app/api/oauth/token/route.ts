@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { getClientIp } from "@/src/lib/client-ip";
 import { getMcpSettings } from "@/src/lib/mcp/config";
 import {
   clientGrantTypes,
@@ -9,7 +10,14 @@ import {
   rotateRefreshToken,
   type IssuedTokens,
 } from "@/src/lib/mcp/oauth";
-import { authenticateOAuthClient, oauthErrorResponse, oauthJson, readOAuthParams } from "@/src/lib/mcp/oauth-http";
+import {
+  authenticateOAuthClient,
+  enforceOAuthRateLimit,
+  mcpOAuthTokenLimiter,
+  oauthErrorResponse,
+  oauthJson,
+  readOAuthParams,
+} from "@/src/lib/mcp/oauth-http";
 import { scopeString } from "@/src/lib/mcp/scopes";
 
 export const runtime = "nodejs";
@@ -45,6 +53,12 @@ export async function POST(request: NextRequest) {
     const settings = await getMcpSettings();
     if (!settings.enabled) throw new OAuthError("invalid_request", "The MCP server is disabled", 404);
 
+    await enforceOAuthRateLimit(
+      mcpOAuthTokenLimiter,
+      getClientIp(request.headers),
+      "Too many token requests from this address"
+    );
+
     const params = await readOAuthParams(request);
     const { client } = await authenticateOAuthClient(request, params);
     const grantType = params.grant_type;
@@ -77,6 +91,7 @@ export async function POST(request: NextRequest) {
         userId: grant.userId,
         scopes: grant.scopes,
         resource: grant.resource,
+        familyId: grant.familyId,
       });
       return tokenResponse(tokens);
     }

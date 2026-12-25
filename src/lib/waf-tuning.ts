@@ -12,7 +12,7 @@
  */
 
 /** The OWASP Core Rule Set built into the Caddy image (coraza-coreruleset, docker/caddy/go.mod). */
-export const OWASP_CRS_VERSION = "4.25";
+export const OWASP_CRS_VERSION = "4.30";
 
 /** OWASP CRS paranoia levels (tx.blocking_paranoia_level). */
 export const PARANOIA_LEVELS = [1, 2, 3, 4] as const;

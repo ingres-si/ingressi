@@ -5,7 +5,24 @@
  */
 import { diffLines, type DiffLine } from "@/components/ui/diff";
 import { RATE_LIMIT_KEY_LABELS } from "@/lib/rate-limit-rules";
-import { addressList, canonical, effectiveGrants, LB_POLICIES, serializeUpstreams, splitList, type HostForm, type LbForm } from "./model";
+import { addressList, canonical, effectiveGrants, headersFormCount, headersFormToInput, LB_POLICIES, serializeUpstreams, splitList, type HeadersForm, type HostForm, type LbForm } from "./model";
+
+function headerChangeLines(headers: HeadersForm): string[] {
+  const lines: string[] = [];
+  for (const row of headers.requestSet) {
+    if (row.name.trim()) lines.push(`Request set ${row.name.trim()}: ${row.value}`);
+  }
+  for (const name of headers.requestRemove) {
+    if (name.trim()) lines.push(`Request remove ${name.trim()}`);
+  }
+  for (const row of headers.responseSet) {
+    if (row.name.trim()) lines.push(`Response set ${row.name.trim()}: ${row.value}`);
+  }
+  for (const name of headers.responseRemove) {
+    if (name.trim()) lines.push(`Response remove ${name.trim()}`);
+  }
+  return lines;
+}
 
 export const SECTIONS = ["routing", "security", "access", "certificate", "headers", "advanced"] as const;
 export type SectionId = (typeof SECTIONS)[number];
@@ -267,7 +284,6 @@ export function changeGroups(mode: "create" | "edit"): ChangeGroup[] {
       restore: keys("upstreams"),
     },
     { id: "lb", section: "routing", label: "Load balancing", focus: "f-lb-enabled", kind: "list", value: (f) => (f.lb.enabled ? f.lb : false), lines: (f) => lbLines(f.lb), restore: keys("lb") },
-    { id: "allowWebsocket", section: "routing", label: "WebSockets", focus: "f-ws", kind: "value", value: (f) => f.allowWebsocket, lines: (f) => [onOff(f.allowWebsocket)], restore: keys("allowWebsocket") },
     {
       id: "preserveHostHeader",
       section: "routing",
@@ -294,12 +310,29 @@ export function changeGroups(mode: "create" | "edit"): ChangeGroup[] {
       label: "Path-based routes",
       focus: "f-routes",
       kind: "list",
-      value: (f) => f.locationRules.map((rule) => ({ path: rule.path.trim(), upstreams: serializeUpstreams(rule.upstreams), lb: rule.lb.enabled ? rule.lb : false })),
+      value: (f) =>
+        f.locationRules.map((rule) => ({
+          path: rule.path.trim(),
+          inheritUpstreams: rule.inheritUpstreams,
+          upstreams: rule.inheritUpstreams ? [] : serializeUpstreams(rule.upstreams),
+          lb: !rule.inheritUpstreams && rule.lb.enabled ? rule.lb : false,
+          stripPrefix: rule.stripPrefix.trim() || null,
+          headers: headersFormToInput(rule.headers),
+        })),
       lines: (f) =>
-        f.locationRules.flatMap((rule) => [
-          `${rule.path.trim() || "(no path)"} → ${serializeUpstreams(rule.upstreams).join(", ") || "(no upstream)"}`,
-          ...(rule.lb.enabled ? lbLines(rule.lb, `${rule.path.trim()} · `) : []),
-        ]),
+        f.locationRules.flatMap((rule) => {
+          const target = rule.inheritUpstreams
+            ? "host upstreams"
+            : serializeUpstreams(rule.upstreams).join(", ") || "(no upstream)";
+          const extras: string[] = [];
+          if (rule.stripPrefix.trim()) extras.push(`strips ${rule.stripPrefix.trim()}`);
+          const hdrCount = headersFormCount(rule.headers);
+          if (hdrCount > 0) extras.push(`${hdrCount} header ${hdrCount === 1 ? "rule" : "rules"}`);
+          return [
+            `${rule.path.trim() || "(no path)"} → ${target}${extras.length > 0 ? ` (${extras.join(", ")})` : ""}`,
+            ...(!rule.inheritUpstreams && rule.lb.enabled ? lbLines(rule.lb, `${rule.path.trim()} · `) : []),
+          ];
+        }),
       restore: keys("locationRules"),
     },
     { id: "waf", section: "security", label: "Web application firewall", focus: "f-waf-mode", kind: "list", value: (f) => f.waf, lines: wafLines, restore: keys("waf") },
@@ -422,6 +455,16 @@ export function changeGroups(mode: "create" | "edit"): ChangeGroup[] {
       value: (f) => f.hstsSubdomains,
       lines: (f) => [onOff(f.hstsSubdomains)],
       restore: keys("hstsSubdomains"),
+    },
+    {
+      id: "headers",
+      section: "headers",
+      label: "Request and response headers",
+      focus: "host-headers",
+      kind: "list",
+      value: (f) => headersFormToInput(f.headers),
+      lines: (f) => headerChangeLines(f.headers),
+      restore: keys("headers"),
     },
     {
       id: "redirects",

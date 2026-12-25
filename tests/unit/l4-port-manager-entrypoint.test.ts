@@ -236,4 +236,15 @@ describe('L4 port manager entrypoint.sh', () => {
       expect(line).not.toContain('$COMPOSE_HOST_DIR');
     }
   });
+
+  it('reconciles missing L4 port bindings in the runtime loop with backoff (issue #421)', () => {
+    const whileLoop = lines.findIndex(l => l.includes('while true'));
+    const loopBody = lines.slice(whileLoop).join('\n');
+    expect(loopBody).toContain('override_has_ports');
+    expect(loopBody).toContain('caddy_running');
+    expect(loopBody).toContain('ports_bound');
+    expect(loopBody).toContain('RECONCILE_INTERVAL');
+    expect(loopBody).toContain('RECONCILE_BACKOFF');
+    expect(loopBody).toContain('RECONCILE_MAX_BACKOFF');
+  });
 });
