@@ -150,7 +150,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
     id: "logging",
     name: "Access log",
     desc: "The HTTP access log of proxied requests",
-    keywords: ["log", "access log", "logging", "json"],
+    keywords: ["log", "access log", "logging", "json", "redact", "redaction", "headers", "query"],
     page: "Analytics settings",
     href: "/analytics/settings#logging",
   },

@@ -69,6 +69,8 @@ export type MetricsSettings = {
 export type LoggingSettings = {
   enabled: boolean;
   format?: "json" | "console"; // Log format (default: json)
+  redacted_headers?: string[]; // Extra HTTP headers replaced with REDACTED in logs
+  redacted_query_params?: string[]; // Query parameters replaced with REDACTED in logged URIs
 };
 
 export type TrustedProxiesSettings = {

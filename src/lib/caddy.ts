@@ -112,6 +112,7 @@ import { buildClientAuthentication, groupMtlsDomainsByCaSet, buildMtlsRbacSubrou
 import { buildRoleFingerprintMap, buildCertFingerprintMap, buildRoleCertIdMap } from "./models/mtls-roles";
 import { getAccessRulesForHosts } from "./models/mtls-access-rules";
 import { buildWafHandlerEntry, resolveEffectiveWaf, wafDirectiveSource, wafExclusionsForHost } from "./caddy-waf";
+import { buildAccessLogFilterFields, buildQueryRedactionFilter, resolveLoggingRedaction } from "./log-redaction";
 import { WAF_TRANSACTION_LOG_FIELD } from "./waf-log-fields";
 import { listWafExclusionRows, type WafExclusionRow } from "./models/waf-exclusions";
 import {
@@ -1539,10 +1540,11 @@ async function buildProxyRoutes(
   accessAccounts: Map<number, AccessListEntryRow[]>,
   tlsReadyCertificates: Set<number>,
   options: BuildProxyRoutesOptions
-): Promise<{ routes: CaddyHttpRoute[]; errorRoutes: CaddyHttpRoute[]; namedRoutes: Record<string, CaddyHttpRoute> }> {
+): Promise<{ routes: CaddyHttpRoute[]; errorRoutes: CaddyHttpRoute[]; namedRoutes: Record<string, CaddyHttpRoute>; hasActiveWaf: boolean }> {
   const routes: CaddyHttpRoute[] = [];
   const errorRoutes: CaddyHttpRoute[] = [];
   const namedRoutes: Record<string, CaddyHttpRoute> = {};
+  let hasActiveWaf = false;
   const validClientCertExpression = buildValidClientCertCelExpression();
   const rateLimitDefaults = options.globalRateLimit ?? null;
   const rateLimitCtx = rateLimitContext(rateLimitDefaults);
@@ -1610,6 +1612,7 @@ async function buildProxyRoutes(
       meta.waf
     );
     if (effectiveWaf?.enabled && effectiveWaf.mode !== 'Off') {
+      hasActiveWaf = true;
       handlers.unshift(
         // Evaluate on the way out, including errors: Coraza sets this trusted
         // placeholder when it creates the transaction. Do not take an ID from
@@ -2768,7 +2771,7 @@ async function buildProxyRoutes(
     }
   }
 
-  return { routes: sortRoutesByHostPriority(routes), errorRoutes, namedRoutes };
+  return { routes: sortRoutesByHostPriority(routes), errorRoutes, namedRoutes, hasActiveWaf };
 }
 
 function buildTlsConnectionPolicies(
@@ -3594,7 +3597,7 @@ async function buildCaddyDocumentFromDatabase() {
   // Access list rules: a named route per list, and Blocked sources first on the server.
   const accessListConfig = buildAccessListCaddyConfig(accessListRecords, accessListRuleRecords, trustedProxiesSettings);
 
-  const { routes: httpRoutes, errorRoutes: hostErrorRoutes, namedRoutes } = await buildProxyRoutes(
+  const { routes: httpRoutes, errorRoutes: hostErrorRoutes, namedRoutes, hasActiveWaf } = await buildProxyRoutes(
     proxyHostRows,
     accessMap,
     readyCertificates,
@@ -3648,6 +3651,7 @@ async function buildCaddyDocumentFromDatabase() {
   const loggingSettings = await getLoggingSettings();
   const loggingEnabled = loggingSettings?.enabled ?? false;
   const loggingFormat = loggingSettings?.format ?? "json";
+  const redaction = resolveLoggingRedaction(loggingSettings);
 
   // With rate limiting on any host and access logging on, the limiter's 429s
   // first pass a non-terminal route that names the zone in the access log,
@@ -3762,7 +3766,15 @@ async function buildCaddyDocumentFromDatabase() {
     // tick, which silently dropped every non-blocked event (issue #233).
     waf_rules: {
       writer: { output: "file", filename: "/logs/waf-rules.log", mode: "0640", ...rollSettings },
-      encoder: { format: "json" },
+      encoder: hasActiveWaf
+        ? { format: "waf_rules_redacted" }
+        : redaction.queryParams.length > 0
+          ? {
+              format: "filter",
+              wrap: { format: "json" },
+              fields: { uri: buildQueryRedactionFilter(redaction.queryParams) }
+            }
+          : { format: "json" },
       include: ["http.handlers.waf"],
       level: "ERROR"
     },
@@ -3780,11 +3792,16 @@ async function buildCaddyDocumentFromDatabase() {
   if (loggingEnabled) {
     loggingLogs.http_access = {
       writer: { output: "file", filename: "/logs/access.log", mode: "0640", ...rollSettings },
-      // x402 payment payloads (a signed transfer authorization) never reach the log.
+      // x402 payment payloads (a signed transfer authorization) are always deleted;
+      // configured credential headers and query parameters are replaced with REDACTED.
       encoder: {
         format: "filter",
         wrap: { format: loggingFormat },
-        fields: Object.fromEntries(X402_PAYMENT_REQUEST_HEADERS.map((name) => [`request>headers>${name}`, { filter: "delete" }]))
+        fields: buildAccessLogFilterFields(
+          redaction.headers,
+          redaction.queryParams,
+          X402_PAYMENT_REQUEST_HEADERS
+        )
       },
       include: ["http.log.access", "http.handlers.blocker"]
     };
@@ -3828,7 +3845,13 @@ async function buildCaddyDocumentFromDatabase() {
           ...(hasTlsCertificates ? { certificates: tlsCertificates } : {})
         }
       } : {}),
-      ...l4App
+      ...l4App,
+      ...(hasActiveWaf ? {
+        waf_audit_redaction: {
+          headers: redaction.headers,
+          query_params: redaction.queryParams
+        }
+      } : {})
     }
   };
 }

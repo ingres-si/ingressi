@@ -26,4 +26,11 @@ if [ -f "$autosave" ] && printf '%s' "$want" | grep -Eq '^[][A-Za-z0-9._:/|-]+$'
   fi
 fi
 
+# Tighten world permissions on pre-existing WAF audit logs created before
+# SecAuditLogFileMode 0640 was set (O_CREATE only applies to new files).
+# Using o-rwx turns 0644 into 0640 without stripping g+w from 0660 setups.
+if [ -f /logs/waf-audit.log ]; then
+  chmod o-rwx /logs/waf-audit.log 2>/dev/null || true
+fi
+
 exec "$@"

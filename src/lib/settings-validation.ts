@@ -5,6 +5,13 @@ import { getProviderDefinition, isValidDnsDuration, normalizeProviderCredentials
 import { normalizeRateLimitSettings } from "./caddy-rate-limit";
 import { normalizeResponseHeadersSettings, ResponseHeadersValidationError } from "./caddy-response-headers";
 import { normalizeProxyProtocolRanges } from "./proxy-protocol";
+import {
+  isValidRedactedHeaderName,
+  isValidRedactedQueryParam,
+  MAX_REDACTED_ITEMS,
+  normalizeRedactedHeaders,
+  normalizeRedactedQueryParams,
+} from "./log-redaction";
 import { ApiValidationError } from "./api-errors";
 import { WAF_TUNING_KEYS, wafTuningError } from "./waf-tuning";
 import { ACME_KEY_TYPES, isAcmeKeyType } from "./acme-key-types";
@@ -220,12 +227,43 @@ function validateMetrics(value: Record<string, unknown>): void {
   if (value.port !== undefined) integerValue(value.port, "metrics.port", 1, 65535);
 }
 
-function validateLogging(value: Record<string, unknown>): void {
-  onlyKeys(value, ["enabled", "format"], "logging settings");
+function validateLogging(value: Record<string, unknown>): Record<string, unknown> {
+  onlyKeys(value, ["enabled", "format", "redacted_headers", "redacted_query_params"], "logging settings");
   booleanValue(required(value, "enabled", "logging settings"), "logging.enabled");
   if (value.format !== undefined && value.format !== "json" && value.format !== "console") {
     invalid("logging.format must be json or console");
   }
+  if (value.redacted_headers === undefined && value.redacted_query_params === undefined) {
+    return value;
+  }
+  const normalized: Record<string, unknown> = { ...value };
+  if (value.redacted_headers !== undefined) {
+    if (!Array.isArray(value.redacted_headers) || value.redacted_headers.length > MAX_REDACTED_ITEMS) {
+      invalid(`logging.redacted_headers must be an array with at most ${MAX_REDACTED_ITEMS} entries`);
+    }
+    const headers = value.redacted_headers.map((item, index) => {
+      const parsed = stringValue(item, `logging.redacted_headers[${index}]`, { min: 1, max: 128 }).trim();
+      if (!isValidRedactedHeaderName(parsed)) {
+        invalid(`logging.redacted_headers[${index}] must be a valid HTTP header name`);
+      }
+      return parsed;
+    });
+    normalized.redacted_headers = normalizeRedactedHeaders(headers);
+  }
+  if (value.redacted_query_params !== undefined) {
+    if (!Array.isArray(value.redacted_query_params) || value.redacted_query_params.length > MAX_REDACTED_ITEMS) {
+      invalid(`logging.redacted_query_params must be an array with at most ${MAX_REDACTED_ITEMS} entries`);
+    }
+    const params = value.redacted_query_params.map((item, index) => {
+      const parsed = stringValue(item, `logging.redacted_query_params[${index}]`, { min: 1, max: 128 }).trim();
+      if (!isValidRedactedQueryParam(parsed)) {
+        invalid(`logging.redacted_query_params[${index}] must be a valid query parameter name`);
+      }
+      return parsed;
+    });
+    normalized.redacted_query_params = normalizeRedactedQueryParams(params);
+  }
+  return normalized;
 }
 
 /** Returns the settings to store: the PROXY protocol sources normalized, the rest as given. */
@@ -478,7 +516,7 @@ export function validateSettingsGroup(
     case "authentik": validateAuthentik(value); break;
     case "forward-auth": validateForwardAuth(value); break;
     case "metrics": validateMetrics(value); break;
-    case "logging": validateLogging(value); break;
+    case "logging": return validateLogging(value);
     case "trusted-proxies": return validateTrustedProxies(value);
     case "dns": validateDns(value); break;
     case "dns-provider": validateDnsProvider(value); break;

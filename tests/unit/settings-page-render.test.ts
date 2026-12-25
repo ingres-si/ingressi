@@ -375,6 +375,27 @@ describe('Analytics settings page', () => {
   it('warns that analytics stop while the access log is off', () => {
     expect(render({ logging: { enabled: false, format: 'json' } })).toContain('Traffic analytics get no new requests while access logging is off.');
   });
+
+  it('renders redacted header and query parameter inputs with defaults or stored values', () => {
+    const withDefaults = render({ logging: { enabled: true, format: 'json' } });
+    expect(withDefaults).toContain('Redacted headers');
+    expect(withDefaults).toContain('Private-Token');
+    expect(withDefaults).toContain('Redacted query parameters');
+    expect(withDefaults).toContain('access_token');
+
+    const withCustom = render({
+      logging: {
+        enabled: true,
+        format: 'json',
+        redacted_headers: ['X-My-Secret'],
+        redacted_query_params: ['my_tok'],
+      },
+    });
+    expect(withCustom).toContain('X-My-Secret');
+    expect(withCustom).not.toContain('Private-Token');
+    expect(withCustom).toContain('my_tok');
+    expect(withCustom).not.toContain('access_token');
+  });
 });
 
 describe('Instance sync page', () => {

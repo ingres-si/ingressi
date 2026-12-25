@@ -65,4 +65,8 @@ set -- "$@" --replace "github.com/klauspost/compress=github.com/klauspost/compre
 jose_v3_version="$(module_version github.com/go-jose/go-jose/v3)"
 set -- "$@" --replace "github.com/go-jose/go-jose/v3=github.com/go-jose/go-jose/v3@$jose_v3_version"
 
+# Local Coraza audit log redaction plugin (docker/caddy/wafaudit).
+set -- "$@" --with "github.com/ingres-si/ingressi/docker/caddy/wafaudit"
+set -- "$@" --replace "github.com/ingres-si/ingressi/docker/caddy=$(pwd)"
+
 GOOS="$TARGETOS" GOARCH="$TARGETARCH" xcaddy build "$@" --output /usr/bin/caddy

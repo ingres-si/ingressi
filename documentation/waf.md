@@ -87,11 +87,11 @@ For each rule that added points, the event suggests the narrowest exclusion: the
 
 ## Logs for Fail2Ban and similar tools
 
-The `[hostname ""]` in the Coraza lines of `waf-rules.log` is always empty: Coraza fills it from the server address, which the Caddy connector does not provide, so Ingressi cannot change it. Use `waf-audit.log` (JSON, in the same log volume) instead: each record has the request's `Host` header, URI, client address and every matched rule id.
+The `[hostname ""]` in the Coraza lines of `waf-rules.log` is always empty: Coraza fills it from the server address, which the Caddy connector does not provide, so Ingressi cannot change it. Use `waf-audit.log` (JSON, in the same log volume) instead: each record has the request's `Host` header, URI, client address and every matched rule id. `waf-audit.log` is created with mode `0640` (like `access.log`, `waf-rules.log` and `tls-issuance.log`) and omits response headers (`SecAuditLogParts ABHZ`).
 
 ## Credentials in events
 
-In the event log, credential header values (`Authorization`, `Cookie`, `Set-Cookie`, API-key and token headers, …) and the cookie or credential values that rule messages echo are stored as `[redacted]`.
+Built-in credential headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `Payment-Signature`, `X-Payment`) and the headers and query parameters configured under **Analytics → Settings → Access log** are redacted on disk in both `waf-audit.log` and `waf-rules.log`, including matched rule data echoed in rule messages. In the event log, credential header values and the cookie or credential values that rule messages echo are also stored as `[redacted]`.
 
 ## Custom rules
 

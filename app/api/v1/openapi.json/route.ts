@@ -4266,6 +4266,16 @@ const spec = {
         properties: {
           enabled: { type: "boolean" },
           format: { type: "string", enum: ["json", "console"] },
+          redacted_headers: {
+            type: "array",
+            items: { type: "string" },
+            description: "Extra HTTP header names replaced with REDACTED in access and WAF audit logs. Omit to use built-in defaults; pass [] to redact only built-in credential and payment headers.",
+          },
+          redacted_query_params: {
+            type: "array",
+            items: { type: "string" },
+            description: "Query parameter names replaced with REDACTED in logged URIs. Omit to use built-in defaults; pass [] to disable query parameter redaction.",
+          },
         },
         required: ["enabled"],
       },

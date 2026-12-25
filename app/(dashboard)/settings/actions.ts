@@ -34,6 +34,9 @@ import { undoSettingsCaddyRejects } from "@/src/lib/settings-rollback";
 import { assertSettingsWriteAllowed } from "@/src/lib/access-scope";
 import { DEFAULT_ACME_KEY_TYPE, isAcmeKeyType } from "@/src/lib/acme-key-types";
 import { ApiClientError } from "@/src/lib/api-errors";
+import { parseRedactionListInput } from "@/src/lib/log-redaction";
+import { SettingsValidationError, validateSettingsGroup } from "@/src/lib/settings-validation";
+import type { LoggingSettings } from "@/src/lib/settings";
 import { normalizeRateLimitSettings } from "@/src/lib/caddy-rate-limit";
 import { normalizeProxyProtocolRanges } from "@/src/lib/proxy-protocol";
 import { CaddyApplyError } from "@/src/lib/caddy-apply-error";
@@ -512,10 +515,28 @@ async function updateLoggingSettingsActionUnlocked(_prevState: ActionResult | nu
       return { success: false, message: "Invalid log format. Must be 'json' or 'console'" };
     }
 
-    await saveLoggingSettings({
+    const payload: LoggingSettings = {
       enabled,
-      format: format as "json" | "console"
-    });
+      format: format as "json" | "console",
+    };
+    if (formData.has("redactedHeaders")) {
+      payload.redacted_headers = parseRedactionListInput(String(formData.get("redactedHeaders") ?? ""));
+    }
+    if (formData.has("redactedQueryParams")) {
+      payload.redacted_query_params = parseRedactionListInput(String(formData.get("redactedQueryParams") ?? ""));
+    }
+
+    let validated: LoggingSettings;
+    try {
+      validated = validateSettingsGroup("logging", payload) as LoggingSettings;
+    } catch (error) {
+      if (error instanceof SettingsValidationError) {
+        return { success: false, message: error.message };
+      }
+      throw error;
+    }
+
+    await saveLoggingSettings(validated);
 
     // Apply config to enable/disable logging
     try {

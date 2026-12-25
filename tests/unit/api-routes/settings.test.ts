@@ -841,6 +841,25 @@ describe('PUT logging settings', () => {
     expect(mockSaveLogging).toHaveBeenCalledWith(body);
     expect(mockApplyCaddyConfig).toHaveBeenCalled();
   });
+
+  it('normalizes redacted headers and query params including empty arrays', async () => {
+    mockSaveLogging.mockResolvedValue(undefined);
+
+    const body = {
+      enabled: true,
+      format: 'json',
+      redacted_headers: ['x-custom-token', 'X-CUSTOM-TOKEN'],
+      redacted_query_params: [],
+    };
+    const response = await PUT(createMockRequest({ method: 'PUT', body }), { params: Promise.resolve({ group: 'logging' }) });
+    expect(response.status).toBe(200);
+    expect(mockSaveLogging).toHaveBeenCalledWith({
+      enabled: true,
+      format: 'json',
+      redacted_headers: ['X-Custom-Token'],
+      redacted_query_params: [],
+    });
+  });
 });
 
 describe('GET dns settings', () => {

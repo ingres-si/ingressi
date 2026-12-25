@@ -207,17 +207,22 @@ describe('Caddy configuration of a monetized host', () => {
 });
 
 describe('access log', () => {
-  it('never records an x402 payment payload', async () => {
+  it('never records an x402 payment payload, even when listed in redacted_headers', async () => {
     await monetizedHost('api', 'api.example.com');
     const t = new Date().toISOString();
-    await ctx.db.insert(schema.settings).values({ key: 'logging', value: JSON.stringify({ enabled: true, format: 'json' }), updatedAt: t });
+    await ctx.db.insert(schema.settings).values({
+      key: 'logging',
+      value: JSON.stringify({ enabled: true, format: 'json', redacted_headers: ['Payment-Signature', 'X-Api-Key'] }),
+      updatedAt: t,
+    });
     const doc = (await buildCaddyDocument()) as Record<string, any>;
     const access = doc.logging.logs.http_access;
     expect(access.encoder.format).toBe('filter');
     expect(access.encoder.wrap).toEqual({ format: 'json' });
-    expect(access.encoder.fields).toEqual({
+    expect(access.encoder.fields).toMatchObject({
       'request>headers>Payment-Signature': { filter: 'delete' },
       'request>headers>X-Payment': { filter: 'delete' },
+      'request>headers>X-Api-Key': { filter: 'replace', value: 'REDACTED' },
     });
   });
 });

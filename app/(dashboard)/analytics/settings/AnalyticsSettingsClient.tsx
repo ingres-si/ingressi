@@ -2,12 +2,14 @@
 
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { KpiTile } from "@/components/ui/KpiTile";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { SectionCard } from "@/components/ui/SectionCard";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { formatBytes, formatCompact, formatCount } from "@/components/ui/chart-format";
 import type { LoggingSettings, MetricsSettings } from "@/lib/settings";
+import { DEFAULT_REDACTED_HEADERS, DEFAULT_REDACTED_QUERY_PARAMS } from "@/lib/log-redaction";
 import type { ClickHouseFailure } from "@/src/lib/clickhouse/failure";
 import { CardNote, ChoiceField, OverrideRow, SettingRow, SettingRows, SettingsForm, SettingsGroupForms, ToggleField } from "@/src/components/settings/settings-form";
 import { updateLoggingSettingsAction, updateMetricsSettingsAction } from "../../settings/actions";
@@ -105,6 +107,12 @@ function AccessLogCard({ logging, isSlave, override: initialOverride }: { loggin
   const [override, setOverride] = useState(initialOverride);
   const [enabled, setEnabled] = useState(logging?.enabled ?? false);
   const [format, setFormat] = useState<LogFormat>(logging?.format ?? "json");
+  const [redactedHeaders, setRedactedHeaders] = useState(
+    (logging?.redacted_headers ?? DEFAULT_REDACTED_HEADERS).join("\n")
+  );
+  const [redactedQueryParams, setRedactedQueryParams] = useState(
+    (logging?.redacted_query_params ?? DEFAULT_REDACTED_QUERY_PARAMS).join("\n")
+  );
   const disabled = isSlave && !override;
   return (
     <SectionCard id="logging" className="scroll-mt-20 md:scroll-mt-4" title="Access log" headingLevel={2} divided={false}>
@@ -132,6 +140,36 @@ function AccessLogCard({ logging, isSlave, override: initialOverride }: { loggin
                 { value: "json", label: "JSON" },
                 { value: "console", label: "Console (Common Log Format)" },
               ]}
+            />
+          </SettingRow>
+          <SettingRow
+            label="Redacted headers"
+            htmlFor="settings-log-redacted-headers"
+            note="One per line or comma-separated. Applies to access and WAF audit logs. Authorization, Proxy-Authorization, Cookie, Set-Cookie, and payment headers are always redacted; leave blank to redact only built-in headers."
+          >
+            <Textarea
+              id="settings-log-redacted-headers"
+              name="redactedHeaders"
+              rows={4}
+              value={redactedHeaders}
+              onChange={(event) => setRedactedHeaders(event.target.value)}
+              disabled={disabled}
+              className="font-mono text-[13px]"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Redacted query parameters"
+            htmlFor="settings-log-redacted-query-params"
+            note="One per line or comma-separated. Applies to logged URIs in access and WAF logs."
+          >
+            <Textarea
+              id="settings-log-redacted-query-params"
+              name="redactedQueryParams"
+              rows={4}
+              value={redactedQueryParams}
+              onChange={(event) => setRedactedQueryParams(event.target.value)}
+              disabled={disabled}
+              className="font-mono text-[13px]"
             />
           </SettingRow>
         </SettingRows>

@@ -292,3 +292,45 @@ describe("trusted-proxies.proxy_protocol_ranges", () => {
     expect(() => validateSettingsGroup("trusted-proxies", { ...base, proxy_protocol_ranges: ["nope"] })).toThrow(SettingsValidationError);
   });
 });
+
+describe("logging redaction validation", () => {
+  it("normalizes and deduplicates header names while preserving query param case", () => {
+    const result = validateSettingsGroup("logging", {
+      enabled: true,
+      format: "json",
+      redacted_headers: [" x-api-key ", "X-API-KEY", "private-token"],
+      redacted_query_params: [" token ", "Token", "token"],
+    });
+    expect(result).toEqual({
+      enabled: true,
+      format: "json",
+      redacted_headers: ["X-Api-Key", "Private-Token"],
+      redacted_query_params: ["token", "Token"],
+    });
+  });
+
+  it("accepts explicit empty redaction arrays", () => {
+    const input = {
+      enabled: true,
+      format: "json",
+      redacted_headers: [],
+      redacted_query_params: [],
+    };
+    expect(validateSettingsGroup("logging", input)).toEqual(input);
+  });
+
+  it("rejects invalid header names and query parameter names", () => {
+    expect(() => validateSettingsGroup("logging", {
+      enabled: true,
+      redacted_headers: ["Bad Header"],
+    })).toThrow(/valid HTTP header name/);
+    expect(() => validateSettingsGroup("logging", {
+      enabled: true,
+      redacted_query_params: ["a=b"],
+    })).toThrow(/valid query parameter name/);
+    expect(() => validateSettingsGroup("logging", {
+      enabled: true,
+      redacted_query_params: ["foo&bar"],
+    })).toThrow(/valid query parameter name/);
+  });
+});

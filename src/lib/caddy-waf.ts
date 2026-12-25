@@ -1064,18 +1064,19 @@ export function buildWafHandler(
     // Clean requests with no rule matches are silently skipped, avoiding massive log growth.
     'SecAuditEngine RelevantOnly',
     'SecAuditLog /logs/waf-audit.log',
+    'SecAuditLogFileMode 0640',
     'SecAuditLogFormat JSON',
-    // Note: the audit log ends up owned by caddy with mode 0644, so the web
-    // container (a different UID) can read it but not truncate it once it passes
-    // the parser's size cap. SecAuditLogFileMode cannot fix that — the container's
-    // 0022 umask strips group-write from any mode we ask for, and requesting 0660
-    // would only narrow world-read to group-read, breaking deployments that don't
-    // add web to the caddy group. waf-log-parser therefore treats truncation as
-    // best-effort and keeps ingesting when it fails.
+    // Mode 0640 matches access.log, waf-rules.log, and tls-issuance.log: web
+    // reads the file via group_add: CADDY_GID while other local users cannot.
+    // Truncation in waf-log-parser remains best-effort because the container's
+    // 0022 umask strips group-write from any mode requested here.
     // Part H carries the matched rules, which waf-log-parser reads to attribute
-    // each event to a rule id/message/severity. Bodies (I, J, E) and intermediate
-    // response headers (D) are omitted to avoid logging multi-MB payloads.
-    'SecAuditLogParts ABFHZ',
+    // each event to a rule id/message/severity. Part B is kept because
+    // waf-log-parser reads Host from request headers (on-disk redaction of
+    // sensitive headers, query parameters, and matched rule data is handled by
+    // the wafaudit formatter plugin in docker/caddy/wafaudit). Response headers
+    // (F), intermediate response headers (D), and bodies (I, J, E) are omitted.
+    'SecAuditLogParts ABHZ',
     'SecResponseBodyAccess Off',
   );
 

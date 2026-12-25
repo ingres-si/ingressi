@@ -61,6 +61,14 @@ const KNOWN_CADDY_REJECTIONS: ReadonlyArray<{ pattern: RegExp; reason: string }>
     pattern: /unknown module: http\.handlers\.rate_limit/i,
     reason: "the Caddy image has no rate limit plugin; update it to the image of this release",
   },
+  {
+    pattern: /unknown module: waf_audit_redaction/i,
+    reason: "the Caddy image does not support WAF audit log redaction; update it to the image of this release",
+  },
+  {
+    pattern: /unknown module: caddy\.logging\.encoders\.waf_rules_redacted/i,
+    reason: "the Caddy image does not support WAF audit log redaction; update it to the image of this release",
+  },
   // Shared certificate storage (ee/high-availability): the redis module
   // connects and signs in while the configuration loads.
   {

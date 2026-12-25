@@ -66,8 +66,10 @@ describe('buildWafHandler — SecRuleEngine mode sanitising', () => {
     const out = directives('On');
     // Part H carries the matched rules that waf-log-parser reads for rule
     // attribution; losing it silently strips rule id/message/severity.
-    expect(out).toContain('SecAuditLogParts ABFHZ');
+    // Part F (response headers) is omitted so Set-Cookie never hits disk.
+    expect(out).toContain('SecAuditLogParts ABHZ');
     expect(out).toContain('SecAuditLog /logs/waf-audit.log');
+    expect(out).toContain('SecAuditLogFileMode 0640');
     expect(out).toContain('SecAuditLogFormat JSON');
   });
 });
@@ -248,6 +250,7 @@ describe('buildWafHandler — handler structure', () => {
     const handler = buildWafHandler(baseWaf);
     expect(handler.directives).toContain('SecAuditEngine RelevantOnly');
     expect(handler.directives).toContain('SecAuditLog /logs/waf-audit.log');
+    expect(handler.directives).toContain('SecAuditLogFileMode 0640');
     expect(handler.directives).toContain('SecAuditLogFormat JSON');
   });
 });

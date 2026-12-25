@@ -100,6 +100,7 @@ describe('v1 OpenAPI schemas: no top-level snake_case', () => {
     'MtlsConfig',
     'RewriteConfig',
     'IngressiForwardAuthConfig',
+    'LoggingSettings',
     'TrustedProxiesSettings',
   ]);
   // Properties on otherwise-camelCase schemas that we intentionally keep
