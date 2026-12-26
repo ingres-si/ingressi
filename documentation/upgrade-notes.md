@@ -2,9 +2,11 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
-## Upgrading to the next release
+## Upgrading to v2.15.0
 
-- **MCP server.** `/api/mcp` is a Model Context Protocol endpoint for AI clients, protected by OAuth 2.1 (PKCE, dynamic client registration, rotating refresh tokens) and limited to the permissions of the account that approves each client. It is on by default; **Settings → MCP server** turns it off, closes client registration and lists every grant. See [mcp.md](mcp.md). Database migration `0069` adds four tables; it runs on start.
+- **MCP server (#412).** `/api/mcp` is a Model Context Protocol endpoint for AI clients (Claude Code, ChatGPT, Cursor, VS Code, etc.), protected by OAuth 2.1 (PKCE S256, dynamic client registration, rotating refresh tokens with reuse detection, authorization-code replay revocation, and shared multi-replica rate limiting) and limited to the live permissions and tag scopes of the account that approves each client. It exposes 26 tools, 9 resources/templates, and 4 prompts. It is on by default; **Settings → MCP server** (`/mcp`) turns it off, closes client registration, and lists or revokes registered clients and live grants. See [mcp.md](mcp.md).
+- **Hardening and E2E coverage.** Enforced MFA enrolment gate on consent POST, CSP-safe fetch submission for cross-origin OAuth redirects, streaming body-size bounds, duplicate-parameter and dual-auth rejection, exact `redirect_uri` matching on token exchange, `analytics:read` parity on `list_security_events`, and removal of deprecated `allowWebsocket` from MCP host schemas. Covered by unit, integration, and Playwright E2E tests on SQLite and PostgreSQL.
+- Database migration `0069` adds four tables (`mcp_oauth_clients`, `mcp_oauth_consents`, `mcp_oauth_codes`, `mcp_oauth_tokens`) on SQLite and PostgreSQL; it runs on start.
 
 ## Upgrading to v2.14.0
 
