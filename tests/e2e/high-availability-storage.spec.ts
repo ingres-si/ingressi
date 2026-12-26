@@ -15,9 +15,10 @@
  * local storage is done through the API at the end. Each run uses its own
  * key prefix.
  */
-import { test, expect, type Browser, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext } from '@playwright/test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { writeSettingRow } from '../helpers/e2e-sql';
+import { loginContext } from '../helpers/e2e-login';
 import { escapeRegExp } from '../helpers/text';
 
 const MASTER = 'http://localhost:3002';
@@ -51,18 +52,6 @@ function docker(args: string[], options: { input?: string; allowFailure?: boolea
     if (options.allowFailure) return '';
     throw error;
   }
-}
-
-async function loginContext(browser: Browser, baseURL: string): Promise<BrowserContext> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`${baseURL}/login`);
-  await page.getByRole('textbox', { name: /username/i }).fill('testadmin');
-  await page.getByRole('textbox', { name: /password/i }).fill('TestPassword2026!');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 20_000 });
-  await page.close();
-  return context;
 }
 
 async function readStepCaRoot(timeoutMs = 60_000): Promise<string> {
@@ -203,16 +192,18 @@ test.describe.serial('High availability: shared certificate storage (master + sl
   test.afterAll(async () => {
     docker(['start', CONTAINERS.caddySlave], { allowFailure: true });
     await waitForCaddy(CONTAINERS.caddySlave).catch(() => {});
-    if (hostId !== undefined) {
-      await master.request.delete(`${MASTER}/api/v1/proxy-hosts/${hostId}`, { headers: { Origin: MASTER } });
+    if (master) {
+      if (hostId !== undefined) {
+        await master.request.delete(`${MASTER}/api/v1/proxy-hosts/${hostId}`, { headers: { Origin: MASTER } });
+      }
+      // Back to local storage.
+      await master.request.delete(`${MASTER}/api/v1/high-availability/storage`, { headers: { Origin: MASTER } });
+      await master.request.put(`${MASTER}/api/v1/settings/acme`, { data: { caUrl: '', caRootPem: '' }, headers: json });
+      await master.request.post(`${MASTER}/api/v1/instances/sync`, { headers: { Origin: MASTER } });
+      await master.close();
     }
-    // Back to local storage.
-    await master.request.delete(`${MASTER}/api/v1/high-availability/storage`, { headers: { Origin: MASTER } });
-    await master.request.put(`${MASTER}/api/v1/settings/acme`, { data: { caUrl: '', caRootPem: '' }, headers: json });
-    await master.request.post(`${MASTER}/api/v1/instances/sync`, { headers: { Origin: MASTER } });
     docker(['exec', CONTAINERS.valkey, 'valkey-cli', '-a', VALKEY_PASSWORD, '--no-auth-warning', 'FLUSHALL'], { allowFailure: true });
-    await master.close();
-    await slave.close();
+    await slave?.close();
   });
 
   test('both Caddys use the shared storage, and no secret leaves the API', async () => {

@@ -4,22 +4,11 @@
  * environment, and drift detection against a slave running this release
  * (the status reply of GET /api/instances/sync?status=1).
  */
-import { test, expect, type Browser, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext } from '@playwright/test';
+import { loginContext } from '../helpers/e2e-login';
 
 const MASTER = 'http://localhost:3002';
 const TOKEN = 'e2e-sync-token-0123456789abcdef0123456789';
-
-async function loginContext(browser: Browser, baseURL: string): Promise<BrowserContext> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`${baseURL}/login`);
-  await page.getByRole('textbox', { name: /username/i }).fill('testadmin');
-  await page.getByRole('textbox', { name: /password/i }).fill('TestPassword2026!');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 20_000 });
-  await page.close();
-  return context;
-}
 
 test.describe.serial('Fleet management (master → slave)', () => {
   let master: BrowserContext;
@@ -30,10 +19,12 @@ test.describe.serial('Fleet management (master → slave)', () => {
   });
 
   test.afterAll(async () => {
-    if (instanceId !== null) {
-      await master.request.delete(`${MASTER}/api/v1/instances/${instanceId}`, { headers: { Origin: MASTER } });
+    if (master) {
+      if (instanceId !== null) {
+        await master.request.delete(`${MASTER}/api/v1/instances/${instanceId}`, { headers: { Origin: MASTER } });
+      }
+      await master.close();
     }
-    await master.close();
   });
 
   test('shows the Fleet page', async () => {

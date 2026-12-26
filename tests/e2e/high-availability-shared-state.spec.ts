@@ -10,10 +10,11 @@
  * the redirect intent, the session and the exchange code are in Valkey, with
  * the TTLs of their lifetimes, and none of them in SQLite.
  */
-import { test, expect, type Browser, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { webSql, writeSettingRow } from '../helpers/e2e-sql';
+import { loginContext } from '../helpers/e2e-login';
 
 const MASTER = 'http://localhost:3002';
 const API = `${MASTER}/api/v1`;
@@ -52,18 +53,6 @@ function writeSetting(key: string, value: unknown) {
   writeSettingRow(key, value, { container: CONTAINERS.webMaster });
 }
 
-async function loginContext(browser: Browser): Promise<BrowserContext> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`${MASTER}/login`);
-  await page.getByRole('textbox', { name: /username/i }).fill('testadmin');
-  await page.getByRole('textbox', { name: /password/i }).fill('TestPassword2026!');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 20_000 });
-  await page.close();
-  return context;
-}
-
 test.describe.serial('High availability: shared state (master + Valkey)', () => {
   test.describe.configure({ timeout: 120_000 });
 
@@ -72,7 +61,7 @@ test.describe.serial('High availability: shared state (master + Valkey)', () => 
   let previousStorage: string | null = null;
 
   test.beforeAll(async ({ browser }) => {
-    admin = await loginContext(browser);
+    admin = await loginContext(browser, MASTER);
     expect(valkey('ping').trim()).toBe('PONG');
     const rows = masterSql("SELECT value FROM settings WHERE key = 'certificate_storage'") as Array<{ value: string }>;
     previousStorage = rows[0]?.value ?? null;
@@ -92,12 +81,14 @@ test.describe.serial('High availability: shared state (master + Valkey)', () => 
   });
 
   test.afterAll(async () => {
-    if (hostId !== undefined) await admin.request.delete(`${API}/proxy-hosts/${hostId}`, { headers: json });
-    await admin.request.delete(`${API}/high-availability/shared-state`, { headers: json });
+    if (admin) {
+      if (hostId !== undefined) await admin.request.delete(`${API}/proxy-hosts/${hostId}`, { headers: json });
+      await admin.request.delete(`${API}/high-availability/shared-state`, { headers: json });
+      await admin.close();
+    }
     if (previousStorage === null) masterSql("DELETE FROM settings WHERE key = 'certificate_storage' RETURNING key");
     else writeSetting('certificate_storage', JSON.parse(previousStorage));
     for (const key of namespaceKeys()) valkey('DEL', key);
-    await admin.close();
   });
 
   test('reports shared state on, reachable, with this node as the leader', async () => {

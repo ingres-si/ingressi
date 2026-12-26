@@ -9,23 +9,12 @@
  * shared E2E Caddy.
  */
 import { execFileSync } from 'node:child_process';
-import { test, expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { loginContext } from '../helpers/e2e-login';
 
 const MASTER = 'http://localhost:3002';
 const SLAVE = 'http://localhost:3003';
 const DOMAIN = 'pp-sync.test';
-
-async function loginContext(browser: Browser, baseURL: string): Promise<BrowserContext> {
-  const context = await browser.newContext({ baseURL });
-  const page = await context.newPage();
-  await page.goto(`${baseURL}/login`);
-  await page.getByRole('textbox', { name: /username/i }).fill('testadmin');
-  await page.getByRole('textbox', { name: /password/i }).fill('TestPassword2026!');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 20_000 });
-  await page.close();
-  return context;
-}
 
 /** The `allow` list of the PROXY protocol listener wrapper in `container`'s Caddy, or null without one. */
 function liveAllow(container: string): string[] | null {
@@ -75,8 +64,8 @@ test.describe.serial('Instance sync — PROXY protocol sources', () => {
 
   test.beforeAll(async ({ browser }) => {
     test.setTimeout(120_000);
-    master = await loginContext(browser, MASTER);
-    slave = await loginContext(browser, SLAVE);
+    master = await loginContext(browser, MASTER, { setBaseURL: true });
+    slave = await loginContext(browser, SLAVE, { setBaseURL: true });
     // Caddy runs the main server, which carries the listener wrappers, only with a host.
     const res = await master.request.post(`${MASTER}/api/v1/proxy-hosts`, {
       headers: masterHeaders,
@@ -90,21 +79,25 @@ test.describe.serial('Instance sync — PROXY protocol sources', () => {
 
   test.afterAll(async () => {
     // A slave override left behind would outlive this spec: turn it off from the slave's page.
-    const page = await openSlaveCard().catch(() => null);
-    if (page) {
-      const override = page.locator('#trusted-proxies').getByRole('switch', { name: "Override the master's settings on this replica" });
-      if ((await override.getAttribute('aria-checked')) === 'true') {
-        await override.click();
-        await page.getByTestId('settings-save-bar').getByRole('button', { name: 'Save changes' }).click();
-        await expect(page.getByTestId('settings-save-bar')).toContainText('reset to master defaults');
+    if (slave) {
+      const page = await openSlaveCard().catch(() => null);
+      if (page) {
+        const override = page.locator('#trusted-proxies').getByRole('switch', { name: "Override the master's settings on this replica" });
+        if ((await override.getAttribute('aria-checked')) === 'true') {
+          await override.click();
+          await page.getByTestId('settings-save-bar').getByRole('button', { name: 'Save changes' }).click();
+          await expect(page.getByTestId('settings-save-bar')).toContainText('reset to master defaults');
+        }
+        await page.close();
       }
-      await page.close();
+      await slave.close();
     }
-    await setOnMaster({ ranges: [] });
-    if (hostId !== null) await master.request.delete(`${MASTER}/api/v1/proxy-hosts/${hostId}`, { headers: { Origin: MASTER } });
-    await master.request.post(`${MASTER}/api/v1/instances/sync`, { headers: { Origin: MASTER } });
-    await master.close();
-    await slave.close();
+    if (master) {
+      await setOnMaster({ ranges: [] });
+      if (hostId !== null) await master.request.delete(`${MASTER}/api/v1/proxy-hosts/${hostId}`, { headers: { Origin: MASTER } });
+      await master.request.post(`${MASTER}/api/v1/instances/sync`, { headers: { Origin: MASTER } });
+      await master.close();
+    }
   });
 
   test('the master pushes its sources to the slave, and both Caddys read PROXY headers from them', async () => {

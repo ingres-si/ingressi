@@ -5,21 +5,10 @@
  * with its credential shown once and deleted again, and the Fleet page shows
  * the Pull replicas card.
  */
-import { test, expect, type Browser, type BrowserContext } from '@playwright/test';
+import { test, expect, type BrowserContext } from '@playwright/test';
+import { loginContext } from '../helpers/e2e-login';
 
 const MASTER = 'http://localhost:3002';
-
-async function loginContext(browser: Browser, baseURL: string): Promise<BrowserContext> {
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.goto(`${baseURL}/login`);
-  await page.getByRole('textbox', { name: /username/i }).fill('testadmin');
-  await page.getByRole('textbox', { name: /password/i }).fill('TestPassword2026!');
-  await page.getByRole('button', { name: /sign in/i }).click();
-  await page.waitForURL((url) => !url.pathname.includes('/login'), { timeout: 20_000 });
-  await page.close();
-  return context;
-}
 
 test.describe.serial('Fleet pull replicas (master)', () => {
   let master: BrowserContext;
@@ -29,7 +18,7 @@ test.describe.serial('Fleet pull replicas (master)', () => {
   });
 
   test.afterAll(async () => {
-    await master.close();
+    await master?.close();
   });
 
   test('the pull endpoint answers without a session and refuses an unknown credential', async ({ playwright }) => {
