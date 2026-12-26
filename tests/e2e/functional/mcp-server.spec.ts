@@ -1,0 +1,556 @@
+/**
+ * Functional + security E2E tests for the OAuth 2.1 MCP server:
+ * - RFC 9728 & RFC 8414 discovery metadata through Next.js rewrites
+ * - Unauthenticated 401 WWW-Authenticate resource_metadata challenge
+ * - RFC 7591 dynamic client registration validation & creation
+ * - Real browser login -> /oauth/authorize consent flow under live
+ *   `form-action 'self'` CSP with zero console/page/CSP errors
+ * - Exact redirect_uri match on token exchange (even for loopback ports)
+ * - Live MCP tool calls (`initialize`, `tools/list`, `create_proxy_host`,
+ *   `delete_proxy_host`) verified against live Caddy routing
+ * - Security checks: hostile Origin (403), query-string token (400),
+ *   GET/DELETE 405, duplicate form params (400), step-up scope challenge
+ *   (403 insufficient_scope), refresh rotation & reuse detection,
+ *   authorization code replay family revocation
+ * - /mcp dashboard UI: Connected apps Disconnect, disabling dynamic
+ *   registration (hides registration_endpoint + 403), disabling MCP server (404)
+ *
+ * Domain: func-mcp-e2e.test
+ */
+import { test, expect } from '@playwright/test';
+import { createHash, randomBytes } from 'node:crypto';
+import { httpGet, waitForRoute } from '../../helpers/http';
+
+const API_ORIGIN = 'http://localhost:3000';
+const MCP_URL = `${API_ORIGIN}/api/mcp`;
+const DOMAIN = 'func-mcp-e2e.test';
+const REDIRECT_URI = 'http://127.0.0.1:43210/callback';
+const CLIENT_NAME = 'E2E MCP Client';
+
+function pkce(): { verifier: string; challenge: string } {
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  return { verifier, challenge };
+}
+
+function mcpHeaders(token?: string, extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...extra,
+  };
+}
+
+test.describe.serial('OAuth 2.1 MCP server', () => {
+  let clientId: string | null = null;
+  let createdHostId: number | null = null;
+  let writeCode: string | null = null;
+  let writeVerifier: string | null = null;
+  let writeAccessToken: string | null = null;
+
+  test.afterAll(async ({ browser }) => {
+    const context = await browser.newContext();
+    const headers = { Origin: API_ORIGIN, 'Content-Type': 'application/json' };
+    try {
+      await context.request.put(`${API_ORIGIN}/api/v1/mcp/settings`, {
+        headers,
+        data: { enabled: true, allowDynamicRegistration: true },
+      });
+      if (createdHostId !== null) {
+        await context.request.delete(`${API_ORIGIN}/api/v1/proxy-hosts/${createdHostId}`, {
+          headers: { Origin: API_ORIGIN },
+        });
+      }
+      if (clientId) {
+        await context.request.delete(`${API_ORIGIN}/api/v1/mcp/clients/${clientId}`, {
+          headers: { Origin: API_ORIGIN },
+        });
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('serves discovery metadata and challenges unauthenticated requests', async ({ request }) => {
+    for (const path of [
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/api/mcp',
+    ]) {
+      const res = await request.get(`${API_ORIGIN}${path}`);
+      expect(res.status(), path).toBe(200);
+      expect(await res.json()).toMatchObject({
+        resource: MCP_URL,
+        authorization_servers: [API_ORIGIN],
+        bearer_methods_supported: ['header'],
+      });
+    }
+
+    const asRes = await request.get(`${API_ORIGIN}/.well-known/oauth-authorization-server`);
+    expect(asRes.status()).toBe(200);
+    expect(await asRes.json()).toMatchObject({
+      issuer: API_ORIGIN,
+      authorization_endpoint: `${API_ORIGIN}/oauth/authorize`,
+      token_endpoint: `${API_ORIGIN}/api/oauth/token`,
+      registration_endpoint: `${API_ORIGIN}/api/oauth/register`,
+      revocation_endpoint: `${API_ORIGIN}/api/oauth/revoke`,
+      code_challenge_methods_supported: ['S256'],
+      authorization_response_iss_parameter_supported: true,
+    });
+
+    const unauth = await request.post(MCP_URL, {
+      headers: mcpHeaders(),
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    });
+    expect(unauth.status()).toBe(401);
+    const challenge = unauth.headers()['www-authenticate'] ?? '';
+    expect(challenge).toContain(`resource_metadata="${API_ORIGIN}/.well-known/oauth-protected-resource"`);
+  });
+
+  test('validates and registers a dynamic OAuth client', async ({ request }) => {
+    const badRedirect = await request.post(`${API_ORIGIN}/api/oauth/register`, {
+      headers: { 'Content-Type': 'application/json' },
+      data: {
+        client_name: 'Bad Redirect',
+        redirect_uris: ['http://evil.example.com/callback'],
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    expect(badRedirect.status()).toBe(400);
+    expect(await badRedirect.json()).toMatchObject({ error: 'invalid_redirect_uri' });
+
+    const badScope = await request.post(`${API_ORIGIN}/api/oauth/register`, {
+      headers: { 'Content-Type': 'application/json' },
+      data: {
+        client_name: 'Bad Scope',
+        redirect_uris: [REDIRECT_URI],
+        token_endpoint_auth_method: 'none',
+        scope: 'mcp.admin',
+      },
+    });
+    expect(badScope.status()).toBe(400);
+    expect(await badScope.json()).toMatchObject({ error: 'invalid_client_metadata' });
+
+    const ok = await request.post(`${API_ORIGIN}/api/oauth/register`, {
+      headers: { 'Content-Type': 'application/json' },
+      data: {
+        client_name: CLIENT_NAME,
+        redirect_uris: [REDIRECT_URI],
+        token_endpoint_auth_method: 'none',
+      },
+    });
+    expect(ok.status()).toBe(201);
+    const body = (await ok.json()) as { client_id: string };
+    expect(body.client_id).toMatch(/^mcp_/);
+    clientId = body.client_id;
+  });
+
+  test('completes browser login and OAuth consent under live CSP without errors', async ({ browser }) => {
+    expect(clientId).toBeTruthy();
+    const { verifier, challenge } = pkce();
+    writeVerifier = verifier;
+
+    const context = await browser.newContext({
+      storageState: { cookies: [], origins: [] },
+    });
+    const browserErrors: string[] = [];
+    const page = await context.newPage();
+    page.on('pageerror', (err) => browserErrors.push(`pageerror: ${err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') browserErrors.push(`console.error: ${msg.text()}`);
+    });
+
+    await context.route(`${REDIRECT_URI}*`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<!doctype html><html><body>Callback received</body></html>',
+      });
+    });
+
+    try {
+      const params = new URLSearchParams({
+        client_id: clientId!,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp.write',
+        resource: MCP_URL,
+        state: 'e2e-state-1',
+      });
+
+      await page.goto(`${API_ORIGIN}/oauth/authorize?${params.toString()}`);
+      await expect(page).toHaveURL(/\/login\?next=/);
+
+      await page.getByRole('textbox', { name: /username/i }).fill('testadmin');
+      await page.getByRole('textbox', { name: /password/i }).fill('TestPassword2026!');
+      await page.getByRole('button', { name: /sign in/i }).click();
+
+      await expect(page.getByRole('heading', { name: `Authorize ${CLIENT_NAME}?` })).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(page.getByText(/runs on your own computer/i)).toBeVisible();
+
+      await page.getByRole('button', { name: 'Authorize' }).click();
+      await page.waitForURL((url) => url.origin === 'http://127.0.0.1:43210' && url.pathname === '/callback', {
+        timeout: 20_000,
+      });
+
+      const callbackUrl = new URL(page.url());
+      expect(callbackUrl.searchParams.get('state')).toBe('e2e-state-1');
+      expect(callbackUrl.searchParams.get('iss')).toBe(API_ORIGIN);
+      const code = callbackUrl.searchParams.get('code');
+      expect(code).toMatch(/^mcp_ac_/);
+      writeCode = code;
+
+      expect(browserErrors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('enforces exact redirect_uri, exchanges PKCE code, and routes live Caddy traffic via MCP tools', async ({ request }) => {
+    expect(clientId).toBeTruthy();
+    expect(writeCode).toBeTruthy();
+    expect(writeVerifier).toBeTruthy();
+
+    // Mismatched loopback port must be refused at token exchange.
+    const wrongPort = await request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'authorization_code',
+        client_id: clientId!,
+        code: writeCode!,
+        redirect_uri: 'http://127.0.0.1:9999/callback',
+        code_verifier: writeVerifier!,
+        resource: MCP_URL,
+      },
+    });
+    expect(wrongPort.status()).toBe(400);
+    expect(await wrongPort.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const exchanged = await request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'authorization_code',
+        client_id: clientId!,
+        code: writeCode!,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: writeVerifier!,
+        resource: MCP_URL,
+      },
+    });
+    expect(exchanged.status()).toBe(200);
+    const tokens = (await exchanged.json()) as { access_token: string; refresh_token: string; scope: string };
+    expect(tokens.access_token).toMatch(/^mcp_at_/);
+    expect(tokens.refresh_token).toMatch(/^mcp_rt_/);
+    expect(tokens.scope).toBe('mcp.write');
+    writeAccessToken = tokens.access_token;
+
+    // Initialize
+    const init = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-11-25',
+          capabilities: {},
+          clientInfo: { name: CLIENT_NAME, version: '1.0.0' },
+        },
+      },
+    });
+    expect(init.status()).toBe(200);
+    expect(await init.json()).toMatchObject({
+      result: { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {}, prompts: {} } },
+    });
+
+    // tools/list drift assertions
+    const listRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 2, method: 'tools/list' },
+    });
+    expect(listRes.status()).toBe(200);
+    const listBody = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }> };
+    };
+    expect(listBody.result.tools).toHaveLength(26);
+    const createTool = listBody.result.tools.find((t) => t.name === 'create_proxy_host');
+    expect(createTool?.inputSchema.properties).not.toHaveProperty('allowWebsocket');
+    const secTool = listBody.result.tools.find((t) => t.name === 'list_security_events');
+    expect(secTool?.description).toContain('analytics:read');
+
+    // Create a real proxy host and confirm Caddy serves it live.
+    const createRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'create_proxy_host',
+          arguments: {
+            name: 'E2E MCP Host',
+            domains: [DOMAIN],
+            upstreams: ['echo-server:8080'],
+            sslForced: false,
+          },
+        },
+      },
+    });
+    expect(createRes.status()).toBe(200);
+    const createBody = (await createRes.json()) as {
+      result: { isError?: boolean; structuredContent: { id: number } };
+    };
+    expect(createBody.result.isError).not.toBe(true);
+    createdHostId = createBody.result.structuredContent.id;
+
+    await waitForRoute(DOMAIN, 20_000);
+    const served = await httpGet(DOMAIN);
+    expect(served.status).toBe(200);
+
+    // Delete the proxy host via MCP.
+    const deleteRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'delete_proxy_host', arguments: { id: createdHostId } },
+      },
+    });
+    expect(deleteRes.status()).toBe(200);
+    const deleteBody = (await deleteRes.json()) as { result: { isError?: boolean; structuredContent: { deleted: boolean } } };
+    expect(deleteBody.result.isError).not.toBe(true);
+    expect(deleteBody.result.structuredContent.deleted).toBe(true);
+    createdHostId = null;
+  });
+
+  test('enforces origin, transport, step-up scope, refresh reuse, and code replay protections', async ({ page }) => {
+    expect(clientId).toBeTruthy();
+    expect(writeAccessToken).toBeTruthy();
+    expect(writeCode).toBeTruthy();
+    expect(writeVerifier).toBeTruthy();
+
+    // Cross-origin Origin header rejected (DNS rebinding defence).
+    const badOrigin = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken!, { Origin: 'https://evil.example.com' }),
+      data: { jsonrpc: '2.0', id: 10, method: 'tools/list' },
+    });
+    expect(badOrigin.status()).toBe(403);
+
+    // access_token in query string rejected.
+    const queryToken = await page.request.post(`${MCP_URL}?access_token=${writeAccessToken}`, {
+      headers: mcpHeaders(),
+      data: { jsonrpc: '2.0', id: 11, method: 'tools/list' },
+    });
+    expect(queryToken.status()).toBe(400);
+
+    // Stateless endpoint answers 405 to GET and DELETE.
+    for (const method of ['get', 'delete'] as const) {
+      const res = await page.request[method](MCP_URL, {
+        headers: { Authorization: `Bearer ${writeAccessToken}` },
+      });
+      expect(res.status(), method).toBe(405);
+    }
+
+    // Duplicate form parameters rejected (HTTP parameter pollution defence).
+    const dup = await page.request.post(`${API_ORIGIN}/api/oauth/token`, {
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      data: `grant_type=authorization_code&client_id=${clientId}&client_id=other`,
+    });
+    expect(dup.status()).toBe(400);
+    expect(await dup.json()).toMatchObject({ error: 'invalid_request' });
+
+    // Mint a mcp.read token for step-up and refresh rotation checks.
+    const readPkce = pkce();
+    const consent = await page.request.post(`${API_ORIGIN}/api/oauth/authorize`, {
+      headers: { Origin: API_ORIGIN, Accept: 'application/json' },
+      form: {
+        client_id: clientId!,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: readPkce.challenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp.read',
+        resource: MCP_URL,
+        state: 'read-state',
+        decision: 'allow',
+      },
+    });
+    expect(consent.status()).toBe(200);
+    const { redirectTo } = (await consent.json()) as { redirectTo: string };
+    const readCode = new URL(redirectTo).searchParams.get('code')!;
+
+    const readExchange = await page.request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'authorization_code',
+        client_id: clientId!,
+        code: readCode,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: readPkce.verifier,
+        resource: MCP_URL,
+      },
+    });
+    expect(readExchange.status()).toBe(200);
+    const readTokens = (await readExchange.json()) as { access_token: string; refresh_token: string };
+
+    // Step-up scope challenge when a read token calls a write tool.
+    const stepUp = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(readTokens.access_token),
+      data: {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: {
+          name: 'create_proxy_host',
+          arguments: { name: 'Denied', domains: ['denied.test'], upstreams: ['echo-server:8080'] },
+        },
+      },
+    });
+    expect(stepUp.status()).toBe(403);
+    const stepUpHeader = stepUp.headers()['www-authenticate'] ?? '';
+    expect(stepUpHeader).toContain('error="insufficient_scope"');
+    expect(stepUpHeader).toContain('proxy_hosts:write');
+
+    // Refresh token rotation & reuse detection.
+    const rotatedRes = await page.request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'refresh_token',
+        client_id: clientId!,
+        refresh_token: readTokens.refresh_token,
+      },
+    });
+    expect(rotatedRes.status()).toBe(200);
+    const rotated = (await rotatedRes.json()) as { access_token: string };
+
+    const checkRotated = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(rotated.access_token),
+      data: { jsonrpc: '2.0', id: 13, method: 'ping' },
+    });
+    expect(checkRotated.status()).toBe(200);
+
+    const reused = await page.request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'refresh_token',
+        client_id: clientId!,
+        refresh_token: readTokens.refresh_token,
+      },
+    });
+    expect(reused.status()).toBe(400);
+    expect(await reused.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const afterReuse = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(rotated.access_token),
+      data: { jsonrpc: '2.0', id: 14, method: 'ping' },
+    });
+    expect(afterReuse.status()).toBe(401);
+
+    // Authorization code replay revokes the issued token family.
+    const replay = await page.request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'authorization_code',
+        client_id: clientId!,
+        code: writeCode!,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: writeVerifier!,
+        resource: MCP_URL,
+      },
+    });
+    expect(replay.status()).toBe(400);
+    expect(await replay.json()).toMatchObject({ error: 'invalid_grant' });
+
+    const afterReplay = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken!),
+      data: { jsonrpc: '2.0', id: 15, method: 'ping' },
+    });
+    expect(afterReplay.status()).toBe(401);
+  });
+
+  test('manages connections and availability switches from /mcp', async ({ page }) => {
+    expect(clientId).toBeTruthy();
+
+    // Mint a fresh connection to disconnect via the UI.
+    const uiPkce = pkce();
+    const consent = await page.request.post(`${API_ORIGIN}/api/oauth/authorize`, {
+      headers: { Origin: API_ORIGIN, Accept: 'application/json' },
+      form: {
+        client_id: clientId!,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: uiPkce.challenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp.read',
+        resource: MCP_URL,
+        decision: 'allow',
+      },
+    });
+    expect(consent.status()).toBe(200);
+    const { redirectTo } = (await consent.json()) as { redirectTo: string };
+    const code = new URL(redirectTo).searchParams.get('code')!;
+    const exchanged = await page.request.post(`${API_ORIGIN}/api/oauth/token`, {
+      form: {
+        grant_type: 'authorization_code',
+        client_id: clientId!,
+        code,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: uiPkce.verifier,
+        resource: MCP_URL,
+      },
+    });
+    expect(exchanged.status()).toBe(200);
+    const { access_token: liveToken } = (await exchanged.json()) as { access_token: string };
+
+    await page.goto('/mcp');
+    await expect(page.getByRole('heading', { level: 1, name: 'MCP server' })).toBeVisible();
+    await expect(page.getByText(MCP_URL).first()).toBeVisible();
+    await expect(page.getByText(CLIENT_NAME).first()).toBeVisible();
+
+    page.once('dialog', (dialog) => dialog.accept());
+    const [deleteResp] = await Promise.all([
+      page.waitForResponse((resp) => resp.url().includes('/api/v1/mcp/connections/') && resp.request().method() === 'DELETE'),
+      page.getByRole('button', { name: 'Disconnect' }).first().click(),
+    ]);
+    expect(deleteResp.status()).toBe(200);
+
+    const afterDisconnect = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(liveToken),
+      data: { jsonrpc: '2.0', id: 20, method: 'ping' },
+    });
+    expect(afterDisconnect.status()).toBe(401);
+
+    // Disable dynamic client registration.
+    const [regOffResp] = await Promise.all([
+      page.waitForResponse((resp) => resp.url().includes('/api/v1/mcp/settings') && resp.request().method() === 'PUT'),
+      page.locator('#mcp-registration').click(),
+    ]);
+    expect(regOffResp.status()).toBe(200);
+
+    const asMeta = await page.request.get(`${API_ORIGIN}/.well-known/oauth-authorization-server`);
+    expect(asMeta.status()).toBe(200);
+    const asDoc = (await asMeta.json()) as Record<string, unknown>;
+    expect(asDoc.registration_endpoint).toBeUndefined();
+
+    const blockedReg = await page.request.post(`${API_ORIGIN}/api/oauth/register`, {
+      headers: { 'Content-Type': 'application/json' },
+      data: { client_name: 'Blocked', redirect_uris: [REDIRECT_URI], token_endpoint_auth_method: 'none' },
+    });
+    expect(blockedReg.status()).toBe(403);
+
+    // Disable MCP server completely.
+    const [serverOffResp] = await Promise.all([
+      page.waitForResponse((resp) => resp.url().includes('/api/v1/mcp/settings') && resp.request().method() === 'PUT'),
+      page.locator('#mcp-enabled').click(),
+    ]);
+    expect(serverOffResp.status()).toBe(200);
+
+    const disabledMcp = await page.request.post(MCP_URL, {
+      headers: mcpHeaders(),
+      data: { jsonrpc: '2.0', id: 21, method: 'ping' },
+    });
+    expect(disabledMcp.status()).toBe(404);
+
+    const disabledMeta = await page.request.get(`${API_ORIGIN}/.well-known/oauth-protected-resource`);
+    expect(disabledMeta.status()).toBe(404);
+  });
+});
