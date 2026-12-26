@@ -120,6 +120,13 @@
       "when": 1796000000000,
       "tag": "0068_config_variables",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1798239899440,
+      "tag": "0069_mcp_oauth",
+      "breakpoints": true
     }
   ]
 }

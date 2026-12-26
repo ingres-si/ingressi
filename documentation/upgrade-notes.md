@@ -2,6 +2,10 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
+## Upgrading to the next release
+
+- **MCP server.** `/api/mcp` is a Model Context Protocol endpoint for AI clients, protected by OAuth 2.1 (PKCE, dynamic client registration, rotating refresh tokens) and limited to the permissions of the account that approves each client. It is on by default; **Settings → MCP server** turns it off, closes client registration and lists every grant. See [mcp.md](mcp.md). Database migration `0069` adds four tables; it runs on start.
+
 ## Upgrading to v2.14.0
 
 - **Path-based routing parity and host headers (#430).** Proxy hosts and per-path location rules support first-class request and response headers, path prefix stripping and inheriting the host's upstream. See [proxy-host-editor.md](proxy-host-editor.md).
