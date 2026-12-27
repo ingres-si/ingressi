@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TestDb } from "../helpers/db";
+import { insertPolicy } from "../helpers/approvals";
 
 const ctx = vi.hoisted(() => {
   // Vitest leaks Vite's BASE_URL='/' into process.env; the MCP resource is an
@@ -79,6 +80,11 @@ beforeEach(async () => {
   await ctx.db.delete(schema.mcpOAuthCodes);
   await ctx.db.delete(schema.mcpOAuthConsents);
   await ctx.db.delete(schema.mcpOAuthClients);
+  await ctx.db.delete(schema.changeRequests);
+  await ctx.db.delete(schema.approvalPolicies);
+  await ctx.db.delete(schema.forwardAuthAccess);
+  await ctx.db.delete(schema.groupMembers);
+  await ctx.db.delete(schema.groups);
   await ctx.db.delete(schema.proxyHosts);
   await ctx.db.delete(schema.settings);
   await ctx.db.delete(schema.users);
@@ -338,5 +344,147 @@ describe("the MCP endpoint", () => {
     expect(header).toContain('error="insufficient_scope"');
     expect(header).toContain("analytics:read");
     expect(result.error.code).toBe(-32003);
+  });
+});
+
+describe("who may access a proxy host", () => {
+  async function tool(name: string, args: Record<string, unknown>, scopes = ["mcp.write"]) {
+    return call(body("tools/call", 50, { name, arguments: args }), { token: await token(scopes) });
+  }
+
+  async function createHost(extra: Record<string, unknown> = {}): Promise<number> {
+    const created = await tool("create_proxy_host", {
+      name: "App",
+      domains: ["app.example.com"],
+      upstreams: ["http://app:8080"],
+      ingressiForwardAuth: { enabled: true },
+      ...extra,
+    });
+    return created.body.result.structuredContent.id as number;
+  }
+
+  async function createGroup(): Promise<number> {
+    const now = new Date().toISOString();
+    const rows = await ctx.db.insert(schema.groups).values({ name: "Staff", createdAt: now, updatedAt: now }).returning();
+    return rows[0].id;
+  }
+
+  const grants = () => ctx.db.select().from(schema.forwardAuthAccess);
+
+  it("assigns users and groups, keeps an omitted list and clears an empty one", async () => {
+    const id = await createHost();
+    const groupId = await createGroup();
+
+    const assigned = await tool("set_proxy_host_access", { id, userIds: [viewerId, viewerId], groupIds: [groupId] });
+    expect(assigned.body.result.isError).toBeUndefined();
+    expect(assigned.body.result.structuredContent).toMatchObject({
+      forwardAuthEnabled: true,
+      userIds: [viewerId],
+      groupIds: [groupId],
+      users: [{ id: viewerId, email: "viewer@example.com" }],
+      groups: [{ id: groupId, name: "Staff" }],
+    });
+
+    const usersOnly = await tool("set_proxy_host_access", { id, userIds: [viewerId, adminId] });
+    expect(usersOnly.body.result.structuredContent).toMatchObject({ userIds: [viewerId, adminId], groupIds: [groupId] });
+
+    await tool("set_proxy_host_access", { id, userIds: [] });
+    const read = await tool("get_proxy_host_access", { id }, ["mcp.read"]);
+    expect(read.body.result.structuredContent).toMatchObject({ userIds: [], groupIds: [groupId] });
+  });
+
+  it("changes nothing for an unknown id, a malformed list or no list", async () => {
+    const id = await createHost();
+    await tool("set_proxy_host_access", { id, userIds: [viewerId] });
+
+    const unknown = await tool("set_proxy_host_access", { id, userIds: [adminId, 999_999], groupIds: [888_888] });
+    expect(unknown.body.result.isError).toBe(true);
+    expect(unknown.body.result.content[0].text).toContain("user 999999, group 888888");
+    for (const args of [{ id }, { id, userIds: ["1"] }, { id, userIds: null }, { id, groupIds: 3 }]) {
+      expect((await tool("set_proxy_host_access", args)).body.error.code).toBe(-32602);
+    }
+    expect((await grants()).map((row) => row.userId)).toEqual([viewerId]);
+  });
+
+  it("says when forward auth is off, so the grants restrict nothing", async () => {
+    const id = await createHost({ ingressiForwardAuth: null });
+    const assigned = await tool("set_proxy_host_access", { id, userIds: [viewerId] });
+    expect(assigned.body.result.structuredContent.forwardAuthEnabled).toBe(false);
+    expect(assigned.body.result.content[0].text).toContain("forward auth is off");
+
+    // The note's instruction works and leaves the grants in place.
+    await tool("update_proxy_host", { id, ingressiForwardAuth: { enabled: true } });
+    const read = await tool("get_proxy_host_access", { id });
+    expect(read.body.result.structuredContent).toMatchObject({ forwardAuthEnabled: true, userIds: [viewerId] });
+  });
+
+  it("needs a write scope, and users:read to choose users or see their names", async () => {
+    const id = await createHost();
+    const readOnly = await tool("set_proxy_host_access", { id, userIds: [viewerId] }, ["mcp.read"]);
+    expect(readOnly.response.status).toBe(403);
+
+    const hostsOnly = await tool("set_proxy_host_access", { id, userIds: [viewerId] }, ["proxy_hosts:write"]);
+    expect(hostsOnly.body.result.isError).toBe(true);
+    expect(hostsOnly.body.result.content[0].text).toContain("users:read");
+    expect(await grants()).toHaveLength(0);
+
+    await tool("set_proxy_host_access", { id, userIds: [viewerId] });
+    const read = await tool("get_proxy_host_access", { id }, ["proxy_hosts:read"]);
+    expect(read.body.result.structuredContent).toMatchObject({ userIds: [viewerId], users: [] });
+  });
+
+  it("submits a change request for a protected host", async () => {
+    const id = await createHost({ tags: ["prod"] });
+    await insertPolicy(ctx.db);
+    const result = await tool("set_proxy_host_access", { id, userIds: [viewerId] });
+    expect(result.body.result.content[0].text).toContain("Change request #");
+    expect(await grants()).toHaveLength(0);
+    expect(await ctx.db.select().from(schema.changeRequests)).toHaveLength(1);
+  });
+});
+
+describe("groups", () => {
+  async function tool(name: string, args: Record<string, unknown>, scopes = ["mcp.write"]) {
+    return call(body("tools/call", 60, { name, arguments: args }), { token: await token(scopes) });
+  }
+
+  it("creates a group and changes its members", async () => {
+    const created = await tool("create_group", { name: " Staff ", description: "Everyone" });
+    expect(created.body.result.structuredContent).toMatchObject({ name: "Staff", description: "Everyone", members: [] });
+    const groupId = created.body.result.structuredContent.id as number;
+
+    const added = await tool("add_group_member", { groupId, userId: viewerId });
+    expect(added.body.result.structuredContent.members).toMatchObject([{ userId: viewerId, email: "viewer@example.com" }]);
+
+    const removed = await tool("remove_group_member", { groupId, userId: viewerId });
+    expect(removed.body.result.structuredContent.members).toEqual([]);
+  });
+
+  it("refuses a taken or blank name, unknown ids, a double add and a removal of a non-member", async () => {
+    const groupId = (await tool("create_group", { name: "Staff" })).body.result.structuredContent.id as number;
+    await tool("add_group_member", { groupId, userId: viewerId });
+
+    const refused: Array<[string, Record<string, unknown>, number]> = [
+      ["create_group", { name: "Staff" }, 409],
+      ["create_group", { name: "  " }, 400],
+      ["create_group", {}, 400],
+      ["add_group_member", { groupId, userId: viewerId }, 409],
+      ["add_group_member", { groupId, userId: 999_999 }, 404],
+      ["add_group_member", { groupId: 999_999, userId: viewerId }, 404],
+      ["remove_group_member", { groupId, userId: adminId }, 404],
+    ];
+    for (const [name, args, status] of refused) {
+      const { body: result } = await tool(name, args);
+      expect(result.result, `${name} ${JSON.stringify(args)}`).toMatchObject({ isError: true, structuredContent: { status } });
+    }
+    expect((await tool("add_group_member", { groupId, userId: "1" })).body.error.code).toBe(-32602);
+    expect(await ctx.db.select().from(schema.groupMembers)).toHaveLength(1);
+  });
+
+  it("needs groups:write", async () => {
+    const { response } = await tool("create_group", { name: "Staff" }, ["mcp.read"]);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("www-authenticate")).toContain("groups:write");
+    expect(await ctx.db.select().from(schema.groups)).toHaveLength(0);
   });
 });

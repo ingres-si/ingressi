@@ -313,7 +313,7 @@ export async function removeGroupMember(
           operators.eq(table.userId, userId)
         )
     });
-    if (!member) throw new Error("Member not found in group");
+    if (!member) throw new ApiClientError("Member not found in group", 404);
 
     await tx.delete(groupMembers).where(eq(groupMembers.id, member.id));
     return group;

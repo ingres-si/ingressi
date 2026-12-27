@@ -8,6 +8,8 @@
  * - Exact redirect_uri match on token exchange (even for loopback ports)
  * - Live MCP tool calls (`initialize`, `tools/list`, `create_proxy_host`,
  *   `delete_proxy_host`) verified against live Caddy routing
+ * - Assigning access through MCP: a group granted to a host lets a member in
+ *   through the live sign-in portal, and removing the member refuses them
  * - Security checks: hostile Origin (403), query-string token (400),
  *   GET/DELETE 405, duplicate form params (400), step-up scope challenge
  *   (403 insufficient_scope), refresh rotation & reuse detection,
@@ -15,15 +17,16 @@
  * - /mcp dashboard UI: Connected apps Disconnect, disabling dynamic
  *   registration (hides registration_endpoint + 403), disabling MCP server (404)
  *
- * Domain: func-mcp-e2e.test
+ * Domains: func-mcp-e2e.test, func-mcp-access.test
  */
 import { test, expect } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
-import { httpGet, waitForRoute } from '../../helpers/http';
+import { httpGet, waitForRoute, waitForStatus } from '../../helpers/http';
 
 const API_ORIGIN = 'http://localhost:3000';
 const MCP_URL = `${API_ORIGIN}/api/mcp`;
 const DOMAIN = 'func-mcp-e2e.test';
+const ACCESS_DOMAIN = 'func-mcp-access.test';
 const REDIRECT_URI = 'http://127.0.0.1:43210/callback';
 const CLIENT_NAME = 'E2E MCP Client';
 
@@ -45,6 +48,7 @@ function mcpHeaders(token?: string, extra: Record<string, string> = {}): Record<
 test.describe.serial('OAuth 2.1 MCP server', () => {
   let clientId: string | null = null;
   let createdHostId: number | null = null;
+  let createdGroupId: number | null = null;
   let writeCode: string | null = null;
   let writeVerifier: string | null = null;
   let writeAccessToken: string | null = null;
@@ -59,6 +63,11 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
       });
       if (createdHostId !== null) {
         await context.request.delete(`${API_ORIGIN}/api/v1/proxy-hosts/${createdHostId}`, {
+          headers: { Origin: API_ORIGIN },
+        });
+      }
+      if (createdGroupId !== null) {
+        await context.request.delete(`${API_ORIGIN}/api/v1/groups/${createdGroupId}`, {
           headers: { Origin: API_ORIGIN },
         });
       }
@@ -274,7 +283,7 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
     const listBody = (await listRes.json()) as {
       result: { tools: Array<{ name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }> };
     };
-    expect(listBody.result.tools).toHaveLength(26);
+    expect(listBody.result.tools).toHaveLength(31);
     const createTool = listBody.result.tools.find((t) => t.name === 'create_proxy_host');
     expect(createTool?.inputSchema.properties).not.toHaveProperty('allowWebsocket');
     const secTool = listBody.result.tools.find((t) => t.name === 'list_security_events');
@@ -323,6 +332,74 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
     const deleteBody = (await deleteRes.json()) as { result: { isError?: boolean; structuredContent: { deleted: boolean } } };
     expect(deleteBody.result.isError).not.toBe(true);
     expect(deleteBody.result.structuredContent.deleted).toBe(true);
+    createdHostId = null;
+  });
+
+  test('assigns host access through a group, and takes it away, on live traffic', async ({ browser, request }) => {
+    expect(writeAccessToken).toBeTruthy();
+    const callTool = async (name: string, args: Record<string, unknown>) => {
+      const res = await request.post(MCP_URL, {
+        headers: mcpHeaders(writeAccessToken!),
+        data: { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name, arguments: args } },
+      });
+      expect(res.status(), name).toBe(200);
+      const { result } = (await res.json()) as { result: { isError?: boolean; structuredContent: Record<string, unknown> } };
+      expect(result.isError, `${name}: ${JSON.stringify(result)}`).not.toBe(true);
+      return result.structuredContent;
+    };
+
+    const users = (await callTool('list_users', { search: 'testadmin' })).items as Array<{ id: number }>;
+    const userId = users[0].id;
+    const host = await callTool('create_proxy_host', {
+      name: 'E2E MCP Access Host',
+      domains: [ACCESS_DOMAIN],
+      upstreams: ['echo-server:8080'],
+      sslForced: false,
+      ingressiForwardAuth: { enabled: true },
+    });
+    createdHostId = host.id as number;
+    createdGroupId = (await callTool('create_group', { name: 'E2E MCP Group' })).id as number;
+    await callTool('add_group_member', { groupId: createdGroupId, userId });
+    expect(await callTool('set_proxy_host_access', { id: createdHostId, groupIds: [createdGroupId] })).toMatchObject({
+      forwardAuthEnabled: true,
+      userIds: [],
+      groupIds: [createdGroupId],
+    });
+    await waitForStatus(ACCESS_DOMAIN, 302, 20_000);
+
+    // The member signs in at the portal and reaches the upstream.
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    let cookie: string;
+    try {
+      const page = await context.newPage();
+      await page.goto(`${API_ORIGIN}/portal?rd=http://${ACCESS_DOMAIN}/`);
+      // Read the answer before the page follows it: the test domain does not resolve.
+      let redirectTo: string | null = null;
+      await page.route('**/api/forward-auth/login', async (route) => {
+        const response = await route.fetch();
+        redirectTo = ((await response.json()) as { redirectTo?: string }).redirectTo ?? null;
+        await route.fulfill({ response });
+      });
+      await page.getByLabel('Username').fill('testadmin');
+      await page.getByLabel('Password').fill('TestPassword2026!');
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await expect.poll(() => redirectTo, { timeout: 15_000 }).toContain('/.ingressi-auth/callback');
+      const callback = new URL(redirectTo!);
+      const signedIn = await httpGet(ACCESS_DOMAIN, callback.pathname + callback.search);
+      cookie = String(signedIn.headers['set-cookie'] ?? '').match(/_ingressi_fa=[^;]+/)?.[0] ?? '';
+      expect(cookie).toBeTruthy();
+    } finally {
+      await context.close();
+    }
+    expect((await httpGet(ACCESS_DOMAIN, '/', { Cookie: cookie })).status).toBe(200);
+
+    // Out of the group, the same session goes back to the portal.
+    await callTool('remove_group_member', { groupId: createdGroupId, userId });
+    const refused = await httpGet(ACCESS_DOMAIN, '/', { Cookie: cookie });
+    expect(refused.status).toBe(302);
+    expect(String(refused.headers['location'])).toContain('/portal');
+
+    await callTool('delete_proxy_host', { id: createdHostId });
     createdHostId = null;
   });
 

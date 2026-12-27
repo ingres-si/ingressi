@@ -54,6 +54,7 @@ Permissions are evaluated on every request against the account's **current** rol
 | `get_overview` | any signed-in user | The dashboard overview: attention items, traffic, busiest hosts, nodes, recent changes. Sections the account cannot read are null. |
 | `list_proxy_hosts` | `proxy_hosts:read` | Hosts the account can see, filtered by text, tag or enabled state. |
 | `get_proxy_host` | `proxy_hosts:read` | One host in full. |
+| `get_proxy_host_access` | `proxy_hosts:read` | The users and groups granted access through the host's sign-in portal ([forward auth](forward-auth.md#per-host-access-control)). |
 | `list_l4_proxy_hosts` / `get_l4_proxy_host` | `l4_proxy_hosts:read` | TCP/UDP hosts. |
 | `list_certificates` | `certificates:read` | ACME, imported and managed certificate rows with expiry and renewal state. |
 | `list_imported_certificates` | `certificates:read` | The stored certificate rows (never keys). |
@@ -66,7 +67,9 @@ Permissions are evaluated on every request against the account's **current** rol
 | `query_traffic` | `analytics:read` | Traffic over a range, grouped by total, host, outcome or status. |
 | `get_caddy_status` | `settings:read` | Whether Caddy is reachable and the last apply. |
 | `create_proxy_host` / `update_proxy_host` / `delete_proxy_host` | `proxy_hosts:write` | Change HTTP hosts. |
+| `set_proxy_host_access` | `proxy_hosts:write` | Assign users and groups to a host. A list that is sent replaces the stored one, a list left out is kept. Changing users also needs `users:read`, changing groups `groups:read`. |
 | `create_l4_proxy_host` / `update_l4_proxy_host` / `delete_l4_proxy_host` | `l4_proxy_hosts:write` | Change TCP/UDP hosts. |
+| `create_group` / `add_group_member` / `remove_group_member` | `groups:write` | Create a forward-auth group and change who is in it. |
 | `create_access_list` / `update_access_list` / `delete_access_list` | `access_lists:write` | Change access lists. |
 | `apply_caddy_config` | `settings:write` | Rebuild and apply the Caddy configuration. |
 

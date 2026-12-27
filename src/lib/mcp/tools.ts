@@ -8,10 +8,11 @@
  * scopes before the handler runs (server.ts); the models enforce everything
  * else (validation, tag scope, approvals, Caddy apply).
  */
-import { type Access, type Permission } from "../permissions";
+import { can, type Access, type Permission } from "../permissions";
 import { scopeTagsFor } from "../permissions";
 import {
   assertDomainsFreeOutsideScope,
+  assertForwardAuthAccessAllowed,
   assertL4WriteAllowed,
   assertListenPortFreeOutsideScope,
   assertProxyHostWriteAllowed,
@@ -48,7 +49,8 @@ import {
   type AccessListUpdate,
 } from "../models/access-lists";
 import { listUsers } from "../models/user";
-import { listGroups } from "../models/groups";
+import { addGroupMember, createGroup, listGroups, removeGroupMember, type GroupInput } from "../models/groups";
+import { getForwardAuthAccessForHost, setForwardAuthAccess } from "../models/forward-auth";
 import { countAuditEventsMatching, queryAuditEvents, type AuditFilter } from "../models/audit";
 import { listCertificates } from "../models/certificates";
 import { toCertificateApiResponse } from "../certificate-api";
@@ -135,6 +137,16 @@ function stringArrayArg(args: Record<string, unknown>, field: string): string[] 
   return value as string[];
 }
 
+/** An array of unique row ids, undefined when the argument is absent, or a -32602 naming it. */
+function idArrayArg(args: Record<string, unknown>, field: string): number[] | undefined {
+  const value = args[field];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((id) => !Number.isSafeInteger(id) || id < 1 || id > 2_147_483_647)) {
+    throw new McpError(JSON_RPC.INVALID_PARAMS, `${field} must be an array of positive integers`);
+  }
+  return [...new Set(value as number[])];
+}
+
 /** An ISO 8601 timestamp argument, normalized; anything else is a -32602. */
 function timestampArg(args: Record<string, unknown>, field: string): string | undefined {
   const raw = stringArg(args, field);
@@ -189,6 +201,37 @@ function accessListSummary(list: AccessList) {
     updatedAt: list.updatedAt,
   };
 }
+
+async function forwardAuthGrants(hostId: number): Promise<{ userIds: number[]; groupIds: number[] }> {
+  const entries = await getForwardAuthAccessForHost(hostId);
+  return {
+    userIds: entries.flatMap((entry) => (entry.userId === null ? [] : [entry.userId])),
+    groupIds: entries.flatMap((entry) => (entry.groupId === null ? [] : [entry.groupId])),
+  };
+}
+
+/** Who may pass a host's sign-in portal; names only for accounts that may read users and groups. */
+async function proxyHostAccessView(host: ProxyHost, access: Access) {
+  const grants = await forwardAuthGrants(host.id);
+  const users = can(access, "users:read") && grants.userIds.length > 0 ? await listUsers() : [];
+  const groups = can(access, "groups:read") && grants.groupIds.length > 0 ? await listGroups() : [];
+  return {
+    id: host.id,
+    name: host.name,
+    domains: host.domains,
+    forwardAuthEnabled: host.ingressiForwardAuth?.enabled === true,
+    ...grants,
+    users: users
+      .filter((user) => grants.userIds.includes(user.id))
+      .map(({ id, email, name, status }) => ({ id, email, name, status })),
+    groups: groups
+      .filter((group) => grants.groupIds.includes(group.id))
+      .map(({ id, name, members }) => ({ id, name, members: members.length })),
+  };
+}
+
+const FORWARD_AUTH_OFF_NOTE =
+  "Ingressi forward auth is off on this host, so these grants do not restrict it. Turn it on with update_proxy_host and ingressiForwardAuth: {\"enabled\": true}.";
 
 const ID_SCHEMA = { type: "integer", minimum: 1, description: "The row id." } as const;
 const TAGS_SCHEMA = {
@@ -288,6 +331,21 @@ const getHost: McpTool = {
     const host = await getProxyHostInScope(context.access, idArg(args));
     const api = toApiProxyHost(host);
     return textResult(jsonText(api), api as unknown as Record<string, unknown>);
+  },
+};
+
+const getHostAccess: McpTool = {
+  name: "get_proxy_host_access",
+  title: "Get who may access a proxy host",
+  description:
+    "The users and groups granted access to a proxy host through Ingressi forward auth (the sign-in portal), and whether forward auth is on for the host. Names are included when the account may read users and groups; ids always are.",
+  inputSchema: { type: "object", properties: { id: ID_SCHEMA }, required: ["id"], additionalProperties: false },
+  annotations: { title: "Get who may access a proxy host", readOnlyHint: true, openWorldHint: false },
+  permission: "proxy_hosts:read",
+  handler: async (args, context) => {
+    const host = await getProxyHostInScope(context.access, idArg(args));
+    const view = await proxyHostAccessView(host, context.access);
+    return textResult(view.forwardAuthEnabled ? jsonText(view) : `${jsonText(view)}\n${FORWARD_AUTH_OFF_NOTE}`, view);
   },
 };
 
@@ -778,6 +836,79 @@ const updateHostTool: McpTool = {
   },
 };
 
+const setHostAccessTool: McpTool = {
+  name: "set_proxy_host_access",
+  title: "Set who may access a proxy host",
+  description:
+    "Assign users and groups to a proxy host: who may pass its Ingressi forward auth sign-in portal. Each list you send replaces the stored one, and a list you leave out is kept; to add someone, call get_proxy_host_access first and send the existing ids plus the new one. An empty list removes every grant of that kind and ends the sessions it allowed. Find ids with list_users and list_groups. Changing users also needs users:read, changing groups groups:read. This does not turn forward auth on: use update_proxy_host with ingressiForwardAuth. A protected host's change becomes a change request (202).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      id: ID_SCHEMA,
+      userIds: {
+        type: "array",
+        items: { type: "integer", minimum: 1 },
+        description: "Every user granted directly. Replaces the current list; omit to keep it.",
+      },
+      groupIds: {
+        type: "array",
+        items: { type: "integer", minimum: 1 },
+        description: "Every group granted access. Replaces the current list; omit to keep it.",
+      },
+    },
+    required: ["id"],
+    additionalProperties: false,
+  },
+  annotations: {
+    title: "Set who may access a proxy host",
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  },
+  permission: "proxy_hosts:write",
+  handler: async (args, context) => {
+    const id = idArg(args);
+    const userIds = idArrayArg(args, "userIds");
+    const groupIds = idArrayArg(args, "groupIds");
+    if (userIds === undefined && groupIds === undefined) {
+      throw new McpError(JSON_RPC.INVALID_PARAMS, "Send userIds, groupIds or both");
+    }
+    const host = await getProxyHostInScope(context.access, id);
+    const current = await forwardAuthGrants(host.id);
+    const next = { userIds: userIds ?? current.userIds, groupIds: groupIds ?? current.groupIds };
+    await assertForwardAuthAccessAllowed(context.access, next, current);
+
+    // The model drops ids nobody has; a client should hear about them instead.
+    const newUsers = next.userIds.filter((userId) => !current.userIds.includes(userId));
+    const newGroups = next.groupIds.filter((groupId) => !current.groupIds.includes(groupId));
+    const knownUsers = new Set(newUsers.length > 0 ? (await listUsers()).map((user) => user.id) : []);
+    const knownGroups = new Set(newGroups.length > 0 ? (await listGroups()).map((group) => group.id) : []);
+    const unknown = [
+      ...newUsers.filter((userId) => !knownUsers.has(userId)).map((userId) => `user ${userId}`),
+      ...newGroups.filter((groupId) => !knownGroups.has(groupId)).map((groupId) => `group ${groupId}`),
+    ];
+    if (unknown.length > 0) {
+      throw new ApiClientError(`Nothing was changed; these do not exist: ${unknown.join(", ")}`, 400);
+    }
+
+    const gate = await gateHostChange({
+      access: context.access,
+      change: { targetType: "proxy_host", kind: "update", target: host, input: { forwardAuthAccess: next } },
+    });
+    if (gate) {
+      return textResult(
+        `Change request #${gate.request.id} submitted: this host is covered by an approval policy and its access does not change until it is approved.`,
+        gate.request as unknown as Record<string, unknown>
+      );
+    }
+    await setForwardAuthAccess(host.id, next, context.userId);
+    const view = await proxyHostAccessView(host, context.access);
+    const summary = `Proxy host #${host.id} “${host.name}” now grants access to ${view.userIds.length} user${view.userIds.length === 1 ? "" : "s"} and ${view.groupIds.length} group${view.groupIds.length === 1 ? "" : "s"}.`;
+    return textResult(view.forwardAuthEnabled ? summary : `${summary} ${FORWARD_AUTH_OFF_NOTE}`, view);
+  },
+};
+
 const deleteHostTool: McpTool = {
   name: "delete_proxy_host",
   title: "Delete a proxy host",
@@ -940,6 +1071,68 @@ const deleteL4Tool: McpTool = {
   },
 };
 
+const createGroupTool: McpTool = {
+  name: "create_group",
+  title: "Create a group",
+  description:
+    "Create a forward-auth group, empty until members are added with add_group_member. A group opens no host by itself: grant it access with set_proxy_host_access. The name must be unique.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 1, maxLength: 100 },
+      description: { type: ["string", "null"], maxLength: 500 },
+    },
+    required: ["name"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Create a group", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  permission: "groups:write",
+  handler: async (args, context) => {
+    const group = await createGroup(args as unknown as GroupInput, context.userId);
+    return textResult(`Created group #${group.id} “${group.name}”.`, group);
+  },
+};
+
+const GROUP_MEMBER_SCHEMA = {
+  type: "object",
+  properties: {
+    groupId: { type: "integer", minimum: 1, description: "The group's id, from list_groups." },
+    userId: { type: "integer", minimum: 1, description: "The user's id, from list_users." },
+  },
+  required: ["groupId", "userId"],
+  additionalProperties: false,
+} as const;
+
+const addMemberTool: McpTool = {
+  name: "add_group_member",
+  title: "Add a user to a group",
+  description:
+    "Add one user to a forward-auth group. The user can then sign in to every host that grants the group access. A group SCIM manages can be changed back by the identity provider.",
+  inputSchema: GROUP_MEMBER_SCHEMA,
+  annotations: { title: "Add a user to a group", readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  permission: "groups:write",
+  handler: async (args, context) => {
+    const userId = idArg(args, "userId");
+    const group = await addGroupMember(idArg(args, "groupId"), userId, context.userId);
+    return textResult(`Added user #${userId} to group #${group.id} “${group.name}”.`, group);
+  },
+};
+
+const removeMemberTool: McpTool = {
+  name: "remove_group_member",
+  title: "Remove a user from a group",
+  description:
+    "Remove one user from a forward-auth group. The user's next request to a host they only reached through this group is refused. A group SCIM manages can be changed back by the identity provider.",
+  inputSchema: GROUP_MEMBER_SCHEMA,
+  annotations: { title: "Remove a user from a group", readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  permission: "groups:write",
+  handler: async (args, context) => {
+    const userId = idArg(args, "userId");
+    const group = await removeGroupMember(idArg(args, "groupId"), userId, context.userId);
+    return textResult(`Removed user #${userId} from group #${group.id} “${group.name}”.`, group);
+  },
+};
+
 const createListTool: McpTool = {
   name: "create_access_list",
   title: "Create an access list",
@@ -1051,6 +1244,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   getOverview,
   listHosts,
   getHost,
+  getHostAccess,
   listL4Hosts,
   getL4Host,
   listCerts,
@@ -1066,10 +1260,14 @@ export const MCP_TOOLS: readonly McpTool[] = [
   caddyStatusTool,
   createHostTool,
   updateHostTool,
+  setHostAccessTool,
   deleteHostTool,
   createL4Tool,
   updateL4Tool,
   deleteL4Tool,
+  createGroupTool,
+  addMemberTool,
+  removeMemberTool,
   createListTool,
   updateListTool,
   deleteListTool,
