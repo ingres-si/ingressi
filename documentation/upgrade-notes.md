@@ -2,6 +2,13 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
+## Upgrading to v2.16.0
+
+- **MCP forward-auth access and group management.** Added MCP tools to inspect and assign per-host forward-auth users and groups (`get_proxy_host_access`, `set_proxy_host_access`) and to manage forward-auth groups (`create_group`, `add_group_member`, `remove_group_member`). See [mcp.md](mcp.md).
+- **Expanded MCP tools and resources.** Added 21 tools (52 total across 6 categories) and 5 static resources (14 total resources/templates) covering global settings (with credential redaction and non-credential updates), WAF settings/modes/exclusions/events/explanations, proxy host upstream health, the global Blocked sources list, mTLS CA/client certificate metadata and roles, config variables (secret values omitted), and top-dimension / request-log analytics (with `HostScope` enforcement for tag-scoped roles). Read/list/search/analytics tools now include serialized JSON in `content[0].text` alongside `structuredContent` for clients that read text content, and `query_traffic`'s `topHosts` schema matches the 1–10 limit.
+- **Decluttered MCP capabilities UI.** **Settings → MCP server** (`/mcp`) replaces the flat tools table with a tabbed **Capabilities** card (`Tools`, `Resources`, `Prompts`) featuring search, `All` / `Read` / `Write` filtering, and collapsible category accordions.
+- No database migration.
+
 ## Upgrading to v2.15.0
 
 - **MCP server (#412).** `/api/mcp` is a Model Context Protocol endpoint for AI clients (Claude Code, ChatGPT, Cursor, VS Code, etc.), protected by OAuth 2.1 (PKCE S256, dynamic client registration, rotating refresh tokens with reuse detection, authorization-code replay revocation, and shared multi-replica rate limiting) and limited to the live permissions and tag scopes of the account that approves each client. It exposes 26 tools, 9 resources/templates, and 4 prompts. It is on by default; **Settings → MCP server** (`/mcp`) turns it off, closes client registration, and lists or revokes registered clients and live grants. See [mcp.md](mcp.md).
