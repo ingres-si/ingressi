@@ -9,6 +9,7 @@ import { buildFilterSql, type AnalyticsFilter } from './filters';
 import type { Outcome } from './outcome';
 import type { ResolvedRange } from './range';
 import { num, selectRows, withAnalytics, type AnalyticsStatus } from './run';
+import { scopeSql, type HostScope } from './scope';
 
 export const DEFAULT_REQUEST_LIMIT = 50;
 export const MAX_REQUEST_LIMIT = 500;
@@ -44,24 +45,29 @@ export function parsePaging(input: { limit?: unknown; offset?: unknown }, defaul
   return { limit, offset };
 }
 
-/** Newest first. */
-export async function queryRequestLog(input: {
-  range: ResolvedRange;
-  filters: AnalyticsFilter[];
-  limit: number;
-  offset: number;
-}): Promise<RequestLogResult> {
+/** Newest first, limited to the hosts in `scope`. */
+export async function queryRequestLog(
+  input: {
+    range: ResolvedRange;
+    filters: AnalyticsFilter[];
+    limit: number;
+    offset: number;
+  },
+  scope: HostScope = null
+): Promise<RequestLogResult> {
   const empty = { requests: [] as RequestLogEntry[], limit: input.limit, offset: input.offset };
   return withAnalytics('request log', empty, async () => {
+    const scoped = scopeSql(scope);
     const filtered = buildFilterSql(input.filters);
     const rows = await selectRows<Record<string, unknown>>(
       `SELECT toUInt32(ts) AS t, ${OUTCOME_SQL} AS o, method, host, ${PATH_SQL} AS path, status,
               ${COUNTRY_SQL} AS country, asn, as_org, client_ip, ${UA_SQL} AS ua, duration_ms, bytes_sent, waf_rule_id
        FROM traffic_events
-       WHERE ts >= toDateTime({p_from:UInt32}) AND ts < toDateTime({p_to:UInt32}) AND ${filtered.sql}
+       WHERE ts >= toDateTime({p_from:UInt32}) AND ts < toDateTime({p_to:UInt32}) AND ${scoped.sql} AND ${filtered.sql}
        ORDER BY ts DESC
        LIMIT {p_limit:UInt32} OFFSET {p_offset:UInt32}`,
       {
+        ...scoped.params,
         ...filtered.params,
         p_from: input.range.start,
         p_to: input.range.end,

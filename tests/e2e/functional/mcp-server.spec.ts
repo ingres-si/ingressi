@@ -49,6 +49,7 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
   let clientId: string | null = null;
   let createdHostId: number | null = null;
   let createdGroupId: number | null = null;
+  let createdExclusionId: number | null = null;
   let writeCode: string | null = null;
   let writeVerifier: string | null = null;
   let writeAccessToken: string | null = null;
@@ -61,6 +62,11 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
         headers,
         data: { enabled: true, allowDynamicRegistration: true },
       });
+      if (createdExclusionId !== null) {
+        await context.request.delete(`${API_ORIGIN}/api/v1/waf/exclusions/${createdExclusionId}`, {
+          headers: { Origin: API_ORIGIN },
+        });
+      }
       if (createdHostId !== null) {
         await context.request.delete(`${API_ORIGIN}/api/v1/proxy-hosts/${createdHostId}`, {
           headers: { Origin: API_ORIGIN },
@@ -283,7 +289,9 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
     const listBody = (await listRes.json()) as {
       result: { tools: Array<{ name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }> };
     };
-    expect(listBody.result.tools).toHaveLength(31);
+    expect(listBody.result.tools).toHaveLength(52);
+    const toolNames = listBody.result.tools.map((t) => t.name);
+    expect(toolNames).toEqual(expect.arrayContaining(['get_settings', 'list_waf_hosts', 'create_waf_exclusion', 'get_blocked_sources', 'get_proxy_host_health', 'query_request_log']));
     const createTool = listBody.result.tools.find((t) => t.name === 'create_proxy_host');
     expect(createTool?.inputSchema.properties).not.toHaveProperty('allowWebsocket');
     const secTool = listBody.result.tools.find((t) => t.name === 'list_security_events');
@@ -317,6 +325,97 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
     await waitForRoute(DOMAIN, 20_000);
     const served = await httpGet(DOMAIN);
     expect(served.status).toBe(200);
+
+    // Exercise list text payload fix and new MCP tools against the live stack.
+    const listHostsRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'list_proxy_hosts', arguments: { search: DOMAIN } } },
+    });
+    expect(listHostsRes.status()).toBe(200);
+    const listHostsBody = (await listHostsRes.json()) as {
+      result: { isError?: boolean; content: Array<{ text: string }>; structuredContent: { items: Array<{ id: number }> } };
+    };
+    expect(listHostsBody.result.isError).not.toBe(true);
+    expect(listHostsBody.result.content[0].text).toContain(DOMAIN);
+    expect(listHostsBody.result.structuredContent.items.some((h) => h.id === createdHostId)).toBe(true);
+
+    const healthRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'get_proxy_host_health', arguments: { id: createdHostId } } },
+    });
+    expect(healthRes.status()).toBe(200);
+    const healthBody = (await healthRes.json()) as { result: { isError?: boolean; structuredContent: { proxyHostId: number } } };
+    expect(healthBody.result.isError).not.toBe(true);
+    expect(healthBody.result.structuredContent.proxyHostId).toBe(createdHostId);
+
+    const settingsRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'get_settings', arguments: {} } },
+    });
+    expect(settingsRes.status()).toBe(200);
+    const settingsBody = (await settingsRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }>; structuredContent: { groups: Record<string, unknown> } } };
+    expect(settingsBody.result.isError).not.toBe(true);
+    expect(settingsBody.result.structuredContent.groups).toHaveProperty('cloudflare');
+    expect(settingsBody.result.structuredContent.groups.cloudflare).not.toHaveProperty('apiToken');
+
+    const badSettingsWrite = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: {
+        jsonrpc: '2.0',
+        id: 33,
+        method: 'tools/call',
+        params: { name: 'update_settings', arguments: { group: 'cloudflare', value: { apiToken: 'blocked' } } },
+      },
+    });
+    expect(badSettingsWrite.status()).toBe(200);
+    expect((await badSettingsWrite.json()) as { error?: { code: number } }).toMatchObject({ error: { code: -32602 } });
+
+    const wafHostsRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 34, method: 'tools/call', params: { name: 'list_waf_hosts', arguments: { search: DOMAIN } } },
+    });
+    expect(wafHostsRes.status()).toBe(200);
+    expect(((await wafHostsRes.json()) as { result: { isError?: boolean } }).result.isError).not.toBe(true);
+
+    const createExclRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: {
+        jsonrpc: '2.0',
+        id: 35,
+        method: 'tools/call',
+        params: {
+          name: 'create_waf_exclusion',
+          arguments: { ruleId: 930120, proxyHostId: createdHostId, path: '/e2e-report', pathMatch: 'exact', reason: 'E2E test exclusion' },
+        },
+      },
+    });
+    expect(createExclRes.status()).toBe(200);
+    const createExclBody = (await createExclRes.json()) as { result: { isError?: boolean; structuredContent: { id: number } } };
+    expect(createExclBody.result.isError).not.toBe(true);
+    createdExclusionId = createExclBody.result.structuredContent.id;
+
+    const listExclRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 36, method: 'tools/call', params: { name: 'list_waf_exclusions', arguments: { scope: 'host', proxyHostId: createdHostId } } },
+    });
+    expect(listExclRes.status()).toBe(200);
+    const listExclBody = (await listExclRes.json()) as { result: { structuredContent: { items: Array<{ id: number }> } } };
+    expect(listExclBody.result.structuredContent.items.some((e) => e.id === createdExclusionId)).toBe(true);
+
+    const delExclRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 37, method: 'tools/call', params: { name: 'delete_waf_exclusion', arguments: { id: createdExclusionId } } },
+    });
+    expect(delExclRes.status()).toBe(200);
+    expect(((await delExclRes.json()) as { result: { isError?: boolean } }).result.isError).not.toBe(true);
+    createdExclusionId = null;
+
+    const blockedSourcesRes = await request.post(MCP_URL, {
+      headers: mcpHeaders(writeAccessToken),
+      data: { jsonrpc: '2.0', id: 38, method: 'tools/call', params: { name: 'get_blocked_sources', arguments: {} } },
+    });
+    expect(blockedSourcesRes.status()).toBe(200);
+    expect(((await blockedSourcesRes.json()) as { result: { isError?: boolean } }).result.isError).not.toBe(true);
 
     // Delete the proxy host via MCP.
     const deleteRes = await request.post(MCP_URL, {
@@ -582,6 +681,25 @@ test.describe.serial('OAuth 2.1 MCP server', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'MCP server' })).toBeVisible();
     await expect(page.getByText(MCP_URL).first()).toBeVisible();
     await expect(page.getByText(CLIENT_NAME).first()).toBeVisible();
+
+    // Verify the redesigned Capabilities section (tabs + search auto-expand).
+    await expect(page.getByRole('heading', { level: 2, name: 'Capabilities' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tools (52)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Resources (14)' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Prompts (4)' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Resources (14)' }).click();
+    await expect(page.getByText('ingressi://settings')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Prompts (4)' }).click();
+    await expect(page.getByText('review_proxy_host')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Tools (52)' }).click();
+    const toolSearch = page.getByRole('searchbox', { name: 'Filter MCP tools' });
+    await toolSearch.fill('get_waf_settings');
+    await expect(page.getByText('WAF & security')).toBeVisible();
+    await expect(page.getByText('get_waf_settings', { exact: true })).toBeVisible();
+    await toolSearch.fill('');
 
     page.once('dialog', (dialog) => dialog.accept());
     const [deleteResp] = await Promise.all([

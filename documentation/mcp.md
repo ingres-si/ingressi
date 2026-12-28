@@ -49,29 +49,50 @@ Permissions are evaluated on every request against the account's **current** rol
 
 ## Tools
 
-| Tool | Permission | What it does |
-| --- | --- | --- |
-| `get_overview` | any signed-in user | The dashboard overview: attention items, traffic, busiest hosts, nodes, recent changes. Sections the account cannot read are null. |
-| `list_proxy_hosts` | `proxy_hosts:read` | Hosts the account can see, filtered by text, tag or enabled state. |
-| `get_proxy_host` | `proxy_hosts:read` | One host in full. |
-| `get_proxy_host_access` | `proxy_hosts:read` | The users and groups granted access through the host's sign-in portal ([forward auth](forward-auth.md#per-host-access-control)). |
-| `list_l4_proxy_hosts` / `get_l4_proxy_host` | `l4_proxy_hosts:read` | TCP/UDP hosts. |
-| `list_certificates` | `certificates:read` | ACME, imported and managed certificate rows with expiry and renewal state. |
-| `list_imported_certificates` | `certificates:read` | The stored certificate rows (never keys). |
-| `list_access_lists` / `get_access_list` | `access_lists:read` | Access lists, rules and members. |
-| `list_users` | `users:read` | Accounts without secrets. |
-| `list_groups` | `groups:read` | Forward-auth groups. |
-| `search` | any signed-in user | The command palette's search, filtered per group. |
-| `list_audit_events` | `audit_log:read` | The audit log with filters. |
-| `list_security_events` | `analytics:read` | Blocked and mitigated requests from ClickHouse. |
-| `query_traffic` | `analytics:read` | Traffic over a range, grouped by total, host, outcome or status. |
-| `get_caddy_status` | `settings:read` | Whether Caddy is reachable and the last apply. |
-| `create_proxy_host` / `update_proxy_host` / `delete_proxy_host` | `proxy_hosts:write` | Change HTTP hosts. |
-| `set_proxy_host_access` | `proxy_hosts:write` | Assign users and groups to a host. A list that is sent replaces the stored one, a list left out is kept. Changing users also needs `users:read`, changing groups `groups:read`. |
-| `create_l4_proxy_host` / `update_l4_proxy_host` / `delete_l4_proxy_host` | `l4_proxy_hosts:write` | Change TCP/UDP hosts. |
-| `create_group` / `add_group_member` / `remove_group_member` | `groups:write` | Create a forward-auth group and change who is in it. |
-| `create_access_list` / `update_access_list` / `delete_access_list` | `access_lists:write` | Change access lists. |
-| `apply_caddy_config` | `settings:write` | Rebuild and apply the Caddy configuration. |
+Tools are organized into six categories (`Proxy hosts`, `WAF & security`, `Access control`, `Certificates & mTLS`, `Analytics & audit`, and `Settings & Caddy`). All read/list/search/analytics tools return both a human-readable summary + JSON payload in `content[0].text` and the structured object in `structuredContent`.
+
+| Tool | Category | Permission | What it does |
+| --- | --- | --- | --- |
+| `get_overview` | Settings & Caddy | any signed-in user | The dashboard overview: attention items, traffic, busiest hosts, nodes, recent changes. Sections the account cannot read are null. |
+| `search` | Settings & Caddy | any signed-in user | The command palette's search, filtered per group. |
+| `get_caddy_status` | Settings & Caddy | `settings:read` | Whether Caddy is reachable and the last apply. |
+| `get_settings` | Settings & Caddy | `settings:read` | One or all global settings groups (credentials redacted). |
+| `update_settings` | Settings & Caddy | `settings:write` | Update a non-credential global settings group, apply to Caddy and roll back on rejection. |
+| `list_config_variables` | Settings & Caddy | `settings:read` | Config variables and usage counts (secret values omitted). |
+| `apply_caddy_config` | Settings & Caddy | `settings:write` | Rebuild and apply the Caddy configuration. |
+| `list_proxy_hosts` | Proxy hosts | `proxy_hosts:read` | Hosts the account can see, filtered by text, tag or enabled state. |
+| `get_proxy_host` | Proxy hosts | `proxy_hosts:read` | One host in full. |
+| `get_proxy_host_access` | Proxy hosts | `proxy_hosts:read` | The users and groups granted access through the host's sign-in portal ([forward auth](forward-auth.md#per-host-access-control)). |
+| `get_proxy_host_health` | Proxy hosts | `proxy_hosts:read` | Live upstream health as Caddy reports it and health check settings. |
+| `create_proxy_host` / `update_proxy_host` / `delete_proxy_host` | Proxy hosts | `proxy_hosts:write` | Change HTTP hosts. |
+| `set_proxy_host_access` | Proxy hosts | `proxy_hosts:write` | Assign users and groups to a host. A list that is sent replaces the stored one, a list left out is kept. Changing users also needs `users:read`, changing groups `groups:read`. |
+| `list_l4_proxy_hosts` / `get_l4_proxy_host` | Proxy hosts | `l4_proxy_hosts:read` | TCP/UDP hosts. |
+| `create_l4_proxy_host` / `update_l4_proxy_host` / `delete_l4_proxy_host` | Proxy hosts | `l4_proxy_hosts:write` | Change TCP/UDP hosts. |
+| `get_waf_settings` | WAF & security | `waf:read` | Global WAF settings and global exclusion count. |
+| `update_waf_settings` | WAF & security | `waf:write` | Update global WAF settings with automatic rollback on Caddy rejection. |
+| `list_waf_hosts` | WAF & security | `waf:read` | Each proxy host's WAF mode, effective mode, CRS state and exclusion count. |
+| `set_waf_host_mode` | WAF & security | `waf:write` | Set a proxy host's WAF mode (`inherit`, `off`, `detection_only`, `block`). |
+| `list_waf_exclusions` | WAF & security | `waf:read` | Global and per-host WAF rule exclusions. |
+| `create_waf_exclusion` / `update_waf_exclusion` / `delete_waf_exclusion` | WAF & security | `waf:write` | Manage WAF rule exclusions, undone automatically if Caddy rejects the config. |
+| `list_waf_events` | WAF & security | `waf:read` | Coraza WAF events (without raw audit records). |
+| `explain_waf_event` | WAF & security | `waf:read` | Explain matched rules, anomaly score and deciding rule for a WAF event. |
+| `list_certificates` | Certificates & mTLS | `certificates:read` | ACME, imported and managed certificate rows with expiry and renewal state. |
+| `list_imported_certificates` | Certificates & mTLS | `certificates:read` | The stored certificate rows (never keys). |
+| `list_ca_certificates` | Certificates & mTLS | `certificates:read` | CA certificate metadata (no PEM/private keys; unscoped role required). |
+| `list_client_certificates` | Certificates & mTLS | `certificates:read` | Issued client certificate metadata (no PEM bodies; unscoped role required). |
+| `list_mtls_roles` | Certificates & mTLS | `certificates:read` | mTLS access roles (unscoped role required). |
+| `list_access_lists` / `get_access_list` | Access control | `access_lists:read` | Access lists, rules and members. |
+| `create_access_list` / `update_access_list` / `delete_access_list` | Access control | `access_lists:write` | Change access lists. |
+| `get_blocked_sources` | Access control | `access_lists:read` | The global Blocked sources list. |
+| `update_blocked_sources` | Access control | `access_lists:write` | Update the global Blocked sources list. |
+| `list_users` | Access control | `users:read` | Accounts without secrets. |
+| `list_groups` | Access control | `groups:read` | Forward-auth groups. |
+| `create_group` / `add_group_member` / `remove_group_member` | Access control | `groups:write` | Create a forward-auth group and change who is in it. |
+| `list_audit_events` | Analytics & audit | `audit_log:read` | The audit log with filters. |
+| `list_security_events` | Analytics & audit | `analytics:read` | Blocked and mitigated requests from ClickHouse. |
+| `query_traffic` | Analytics & audit | `analytics:read` | Traffic over a range, grouped by total, host, outcome or status (`topHosts` 1–10). |
+| `query_top_dimensions` | Analytics & audit | `analytics:read` | Top values across analytics dimensions with mitigation shares. |
+| `query_request_log` | Analytics & audit | `analytics:read` | Latest HTTP requests (paths without query strings), newest first. |
 
 The host tools take every field of the REST API's host objects (`loadBalancer`, `waf`, `mtls`, `forwardAuth`, `redirects`, `locationRules`, `pathAccessLists`, `errorPages`, `rateLimit`, `tags`, …) and pass them to the same model, so validation, tag scope and the change-approval gate behave exactly as on the dashboard. A host a change-approval policy protects comes back as a change request instead of changing; the tool says so and does not retry.
 
@@ -79,7 +100,7 @@ A change is applied to Caddy before the tool answers. A change that was stored b
 
 ## Resources and prompts
 
-Resources are read-only JSON views: `ingressi://overview`, `ingressi://proxy-hosts`, `ingressi://proxy-hosts/{id}`, `ingressi://l4-proxy-hosts`, `ingressi://l4-proxy-hosts/{id}`, `ingressi://certificates`, `ingressi://access-lists`, `ingressi://access-lists/{id}` and `ingressi://audit-log`. Each needs the same permission as the list or detail page; one the account cannot read answers "resource not found", never a partial view.
+Resources are read-only JSON views: `ingressi://overview`, `ingressi://proxy-hosts`, `ingressi://proxy-hosts/{id}`, `ingressi://l4-proxy-hosts`, `ingressi://l4-proxy-hosts/{id}`, `ingressi://certificates`, `ingressi://access-lists`, `ingressi://access-lists/{id}`, `ingressi://blocked-sources`, `ingressi://waf/settings`, `ingressi://waf/hosts`, `ingressi://waf/exclusions`, `ingressi://settings`, and `ingressi://audit-log`. Each needs the same permission as the list or detail page; one the account cannot read answers "resource not found", never a partial view.
 
 Prompts are ready-made instructions: `review_proxy_host`, `triage_security_events`, `onboard_service` and `certificate_expiry_check`. They only tell the model which tools to call; the account's permissions still decide what those tools return.
 

@@ -488,3 +488,193 @@ describe("groups", () => {
     expect(await ctx.db.select().from(schema.groups)).toHaveLength(0);
   });
 });
+
+describe("expanded MCP tools and resources", () => {
+  async function tool(name: string, args: Record<string, unknown>, scopes = ["mcp.write"]) {
+    return call(body("tools/call", 80, { name, arguments: args }), { token: await token(scopes) });
+  }
+
+  beforeEach(async () => {
+    await ctx.db.delete(schema.wafRuleExclusions);
+    await ctx.db.delete(schema.accessListRules);
+    await ctx.db.delete(schema.accessListEntries);
+    await ctx.db.delete(schema.accessLists);
+    await ctx.db.delete(schema.mtlsCertificateRoles);
+    await ctx.db.delete(schema.mtlsRoles);
+    await ctx.db.delete(schema.issuedClientCertificates);
+    await ctx.db.delete(schema.caCertificates);
+    await ctx.db.delete(schema.configVariables);
+  });
+
+  it("includes serialized JSON in content[0].text for list tools", async () => {
+    await tool("create_proxy_host", {
+      name: "Visible Host",
+      domains: ["visible.example.com"],
+      upstreams: ["http://visible:8080"],
+    });
+    const listed = await tool("list_proxy_hosts", {}, ["mcp.read"]);
+    expect(listed.body.result.content[0].text).toContain("1 proxy host");
+    expect(listed.body.result.content[0].text).toContain("visible.example.com");
+    expect(listed.body.result.structuredContent.items).toHaveLength(1);
+  });
+
+  it("reads and updates settings with credential redaction and blocks credential writes", async () => {
+    const now = new Date().toISOString();
+    await ctx.db.insert(schema.settings).values({
+      key: "cloudflare",
+      value: JSON.stringify({ apiToken: "super-secret-cf-token", zoneId: "zone123" }),
+      updatedAt: now,
+    });
+    await ctx.db.insert(schema.settings).values({
+      key: "dns_provider",
+      value: JSON.stringify({ default: "cloudflare", providers: { cloudflare: { api_token: "super-secret-dns-token" } } }),
+      updatedAt: now,
+    });
+
+    const all = await tool("get_settings", {}, ["mcp.read"]);
+    const text = all.body.result.content[0].text as string;
+    expect(text).not.toContain("super-secret-cf-token");
+    expect(text).not.toContain("super-secret-dns-token");
+    expect(all.body.result.structuredContent.groups.cloudflare).toMatchObject({ hasApiToken: true, zoneId: "zone123" });
+    expect(all.body.result.structuredContent.groups["dns-provider"]).toMatchObject({
+      default: "cloudflare",
+      providers: { cloudflare: { configuredFields: ["api_token"] } },
+    });
+
+    const updated = await tool("update_settings", {
+      group: "general",
+      value: { primaryDomain: "proxy.example.com", acmeEmail: "admin@example.com" },
+    });
+    expect(updated.body.result.isError).toBeUndefined();
+    expect(updated.body.result.structuredContent.value).toMatchObject({
+      primaryDomain: "proxy.example.com",
+      acmeEmail: "admin@example.com",
+    });
+
+    const badCredentialWrite = await tool("update_settings", {
+      group: "cloudflare",
+      value: { apiToken: "new-token" },
+    });
+    expect(badCredentialWrite.body.error.code).toBe(-32602);
+    const badWafWrite = await tool("update_settings", {
+      group: "waf",
+      value: { enabled: true },
+    });
+    expect(badWafWrite.body.error.code).toBe(-32602);
+  });
+
+  it("enforces waf:read and waf:write and manages WAF settings, host modes and exclusions", async () => {
+    const created = await tool("create_proxy_host", {
+      name: "Waf App",
+      domains: ["waf.example.com"],
+      upstreams: ["http://waf:8080"],
+    });
+    const hostId = created.body.result.structuredContent.id as number;
+
+    const denied = await tool("get_waf_settings", {}, ["settings:read"]);
+    expect(denied.response.status).toBe(403);
+    expect(denied.response.headers.get("www-authenticate")).toContain("waf:read");
+
+    const updatedWaf = await tool(
+      "update_waf_settings",
+      { settings: { enabled: true, mode: "On", load_owasp_crs: true, custom_directives: "" } },
+      ["waf:write"]
+    );
+    expect(updatedWaf.body.result.isError).toBeUndefined();
+    expect(updatedWaf.body.result.structuredContent.settings).toMatchObject({ enabled: true, mode: "On" });
+
+    const setMode = await tool("set_waf_host_mode", { id: hostId, mode: "detection_only" }, ["waf:write"]);
+    expect(setMode.body.result.isError).toBeUndefined();
+    expect(setMode.body.result.structuredContent).toMatchObject({ id: hostId, mode: "detection_only", effectiveMode: "detection_only" });
+
+    const hosts = await tool("list_waf_hosts", { effectiveMode: "detection_only" }, ["waf:read"]);
+    expect(hosts.body.result.structuredContent.items).toHaveLength(1);
+
+    const createdExcl = await tool(
+      "create_waf_exclusion",
+      { ruleId: 930120, proxyHostId: hostId, path: "/api/report", pathMatch: "exact", reason: "False positive" },
+      ["waf:write"]
+    );
+    expect(createdExcl.body.result.isError).toBeUndefined();
+    const exclId = createdExcl.body.result.structuredContent.id as number;
+
+    const listedExcl = await tool("list_waf_exclusions", { scope: "host", proxyHostId: hostId }, ["waf:read"]);
+    expect(listedExcl.body.result.structuredContent.items).toHaveLength(1);
+
+    const updatedExcl = await tool("update_waf_exclusion", { id: exclId, reason: "Updated reason" }, ["waf:write"]);
+    expect(updatedExcl.body.result.structuredContent.reason).toBe("Updated reason");
+
+    const deletedExcl = await tool("delete_waf_exclusion", { id: exclId }, ["waf:write"]);
+    expect(deletedExcl.body.result.structuredContent).toMatchObject({ id: exclId, deleted: true });
+  });
+
+  it("manages blocked sources, reads host health, mTLS metadata and config variables without leaking secrets", async () => {
+    const now = new Date().toISOString();
+    const createdHost = await tool("create_proxy_host", {
+      name: "Health App",
+      domains: ["health.example.com"],
+      upstreams: ["http://health:8080"],
+    });
+    const hostId = createdHost.body.result.structuredContent.id as number;
+    const health = await tool("get_proxy_host_health", { id: hostId }, ["mcp.read"]);
+    expect(health.body.result.isError).toBeUndefined();
+    expect(health.body.result.structuredContent).toMatchObject({ proxyHostId: hostId });
+
+    const blocked = await tool("update_blocked_sources", {
+      description: "Test block list",
+      rules: [{ action: "deny", kind: "ip", values: ["203.0.113.5"] }],
+    });
+    expect(blocked.body.result.isError).toBeUndefined();
+    const readBlocked = await tool("get_blocked_sources", {}, ["mcp.read"]);
+    expect(readBlocked.body.result.structuredContent.description).toBe("Test block list");
+
+    await ctx.db.insert(schema.caCertificates).values({
+      name: "Test CA",
+      certificatePem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+      privateKeyPem: "enc:v1:secret-ca-key",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const cas = await tool("list_ca_certificates", {}, ["mcp.read"]);
+    expect(cas.body.result.content[0].text).not.toContain("secret-ca-key");
+    expect(cas.body.result.content[0].text).not.toContain("BEGIN CERTIFICATE");
+    expect(cas.body.result.structuredContent.items[0]).toMatchObject({ name: "Test CA", hasPrivateKey: true });
+
+    await ctx.db.insert(schema.configVariables).values({
+      name: "SECRET_TOKEN",
+      isSecret: true,
+      secretValue: "enc:v1:super-secret-var",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const vars = await tool("list_config_variables", {}, ["mcp.read"]);
+    expect(vars.body.result.content[0].text).not.toContain("super-secret-var");
+    expect(vars.body.result.structuredContent.items[0]).toMatchObject({ name: "SECRET_TOKEN", isSecret: true, value: null, hasValue: true });
+
+    const roles = await tool("list_mtls_roles", {}, ["mcp.read"]);
+    expect(roles.body.result.structuredContent.items).toEqual([]);
+    const clients = await tool("list_client_certificates", {}, ["mcp.read"]);
+    expect(clients.body.result.structuredContent.items).toEqual([]);
+  });
+
+  it("exposes new static resources for settings, WAF and blocked sources", async () => {
+    const accessToken = await token(["mcp.read"]);
+    const list = await call(body("resources/list", 81), { token: accessToken });
+    const uris = list.body.result.resources.map((r: { uri: string }) => r.uri);
+    expect(uris).toEqual(
+      expect.arrayContaining([
+        "ingressi://settings",
+        "ingressi://waf/settings",
+        "ingressi://waf/hosts",
+        "ingressi://waf/exclusions",
+        "ingressi://blocked-sources",
+      ])
+    );
+
+    for (const uri of ["ingressi://settings", "ingressi://waf/hosts", "ingressi://waf/exclusions", "ingressi://blocked-sources"]) {
+      const read = await call(body("resources/read", 82, { uri }), { token: accessToken });
+      expect(read.body.error, uri).toBeUndefined();
+      expect(read.body.result.contents[0].mimeType).toBe("application/json");
+    }
+  });
+});

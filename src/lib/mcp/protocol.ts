@@ -112,6 +112,19 @@ export function textResult(text: string, structuredContent?: Record<string, unkn
     : { content: [{ type: "text", text }], structuredContent };
 }
 
+/**
+ * Returns both human-readable summary + JSON in `content[0].text` (so clients
+ * that ignore `structuredContent` still receive the full payload) and the
+ * structured object for clients that consume it directly.
+ */
+export function structuredTextResult(
+  summary: string,
+  data: Record<string, unknown>,
+  maxLength = 20_000
+): CallToolResult {
+  return textResult(`${summary}\n\n${jsonText(data, maxLength)}`, data);
+}
+
 export function errorResult(text: string, structuredContent?: Record<string, unknown>): CallToolResult {
   return {
     content: [{ type: "text", text }],

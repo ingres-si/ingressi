@@ -225,7 +225,7 @@ async function authenticate(request: Request): Promise<Authenticated | Response>
 function instructions(): string {
   return [
     `${BRAND_NAME} manages a self-hosted Caddy reverse proxy.`,
-    "Tools read and change proxy hosts, L4 hosts, access lists and certificates, and read analytics, security events and the audit log.",
+    "Tools read and change proxy hosts, L4 hosts, upstream health, access lists, blocked sources, WAF settings/modes/exclusions, global settings, certificates/mTLS roles, and read analytics, WAF events, security events and the audit log.",
     "Every tool acts with the permissions of the signed-in account, narrowed by the scopes approved during authorization; a change the account cannot make is refused.",
     "Host changes are applied to Caddy before a tool answers. A change that is stored but not live returns isError with saved: true; call get_caddy_status to see why, and apply_caddy_config after fixing it.",
     "A host covered by a change-approval policy returns a change request instead of changing anything; say so instead of retrying.",

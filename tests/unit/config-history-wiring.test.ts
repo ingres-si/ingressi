@@ -38,7 +38,7 @@ describe('applyCaddyConfig', () => {
 
 describe('the configuration', () => {
   it('covers exactly the settings groups that /api/v1/settings/{group} manages, and the certificate storage', () => {
-    const route = source('app/api/v1/settings/[group]/route.ts');
+    const route = source('src/lib/settings-groups.ts');
     const storageKeys = [...route.matchAll(/storageKey: "([a-z_]+)"/g)].map((match) => match[1]);
     expect(storageKeys.length).toBeGreaterThan(10);
     // ee/high-availability manages its own settings group through /api/v1/high-availability/storage.

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Check, Copy, ExternalLink, Plug, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -11,10 +11,39 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { ListSearchField } from "@/components/ui/ListSearchField";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { jsonInit, readError } from "@/src/lib/request-json";
 import { formatDateTime } from "@/src/lib/date-format";
 import type { McpSettings } from "@/src/lib/mcp/config";
 import type { McpClientSummary, McpConnection } from "@/src/lib/mcp/oauth";
+import type { McpToolCategory } from "@/src/lib/mcp/tools";
+import type { McpPromptArgument } from "@/src/lib/mcp/prompts";
+
+export type McpToolSummary = {
+  name: string;
+  title: string;
+  description: string;
+  category: McpToolCategory;
+  permission: string | null;
+  readOnly: boolean;
+};
+
+export type McpResourceSummary = {
+  uri: string;
+  name: string;
+  description: string;
+  permission: string | null;
+  isTemplate: boolean;
+};
+
+export type McpPromptSummary = {
+  name: string;
+  title: string;
+  description: string;
+  arguments: McpPromptArgument[];
+};
 
 export type McpPageClientProps = {
   initialSettings: McpSettings;
@@ -26,8 +55,14 @@ export type McpPageClientProps = {
   authorizationServerMetadataUrl: string;
   scopes: string[];
   protocolVersion: string;
-  tools: Array<{ name: string; title: string; permission: string | null }>;
+  categories: McpToolCategory[];
+  tools: McpToolSummary[];
+  resources: McpResourceSummary[];
+  prompts: McpPromptSummary[];
 };
+
+type CapabilityTab = "tools" | "resources" | "prompts";
+type ToolAccessFilter = "all" | "read" | "write";
 
 function CopyField({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -80,6 +115,17 @@ function ToggleRow({
   );
 }
 
+function PermissionPill({ permission }: { permission: string | null }) {
+  if (!permission) {
+    return <span className="text-xs text-muted-foreground whitespace-nowrap">Any signed-in</span>;
+  }
+  return (
+    <Badge variant="outline" className="font-mono text-[11px] whitespace-nowrap">
+      {permission}
+    </Badge>
+  );
+}
+
 function when(value: string | null): string {
   return value ? formatDateTime(value) : "Never";
 }
@@ -90,6 +136,11 @@ export default function McpPageClient(props: McpPageClientProps) {
   const [settings, setSettings] = useState(props.initialSettings);
   const [saving, startSaving] = useTransition();
   const [revoking, setRevoking] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<CapabilityTab>("tools");
+  const [search, setSearch] = useState("");
+  const [accessFilter, setAccessFilter] = useState<ToolAccessFilter>("all");
+  const [openCategories, setOpenCategories] = useState<string[]>([]);
 
   const save = (next: McpSettings) => {
     const previous = settings;
@@ -122,6 +173,43 @@ export default function McpPageClient(props: McpPageClientProps) {
       setRevoking(null);
     }
   };
+
+  const isFilteringTools = search.trim().length > 0 || accessFilter !== "all";
+
+  const groupedTools = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const byCategory = new Map<McpToolCategory, McpToolSummary[]>();
+    for (const category of props.categories) byCategory.set(category, []);
+    for (const tool of props.tools) {
+      if (accessFilter === "read" && !tool.readOnly) continue;
+      if (accessFilter === "write" && tool.readOnly) continue;
+      if (
+        q &&
+        ![tool.name, tool.title, tool.description, tool.permission ?? "any signed-in", tool.category].some((value) =>
+          value.toLowerCase().includes(q)
+        )
+      ) {
+        continue;
+      }
+      const list = byCategory.get(tool.category);
+      if (list) list.push(tool);
+      else byCategory.set(tool.category, [tool]);
+    }
+    return [...byCategory.entries()]
+      .filter(([, tools]) => tools.length > 0)
+      .map(([category, tools]) => ({
+        category,
+        tools,
+        readCount: tools.filter((tool) => tool.readOnly).length,
+        writeCount: tools.filter((tool) => !tool.readOnly).length,
+      }));
+  }, [props.categories, props.tools, search, accessFilter]);
+
+  const matchingCategoryNames = groupedTools.map((group) => group.category);
+  const effectiveOpenCategories = isFilteringTools ? matchingCategoryNames : openCategories;
+  const allExpanded =
+    matchingCategoryNames.length > 0 &&
+    matchingCategoryNames.every((category) => effectiveOpenCategories.includes(category));
 
   const disabled = !props.canWrite || saving;
 
@@ -166,7 +254,9 @@ export default function McpPageClient(props: McpPageClientProps) {
               </Badge>
             ))}
             <span>
-              {props.tools.length} tool{props.tools.length === 1 ? "" : "s"}
+              {props.tools.length} tool{props.tools.length === 1 ? "" : "s"} · {props.resources.length} resource
+              {props.resources.length === 1 ? "" : "s"} · {props.prompts.length} prompt
+              {props.prompts.length === 1 ? "" : "s"}
             </span>
           </div>
         </div>
@@ -327,34 +417,177 @@ export default function McpPageClient(props: McpPageClientProps) {
         )}
       </SectionCard>
 
-      <SectionCard title="Tools" description="What a connected client can call, and the permission each tool needs." padded={false}>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Tool</TableHead>
-              <TableHead>Permission</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {props.tools.map((tool) => (
-              <TableRow key={tool.name}>
-                <TableCell>
-                  <span className="block font-mono text-xs">{tool.name}</span>
-                  <span className="block text-xs text-muted-foreground">{tool.title}</span>
-                </TableCell>
-                <TableCell>
-                  {tool.permission ? (
-                    <Badge variant="outline" className="font-mono text-[11px]">
-                      {tool.permission}
-                    </Badge>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">Any signed-in account</span>
-                  )}
-                </TableCell>
-              </TableRow>
+      <SectionCard
+        title="Capabilities"
+        description="Tools, resources and prompts exposed to connected MCP clients."
+        actions={
+          <SegmentedControl
+            label="Capability type"
+            size="sm"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "tools", label: `Tools (${props.tools.length})` },
+              { value: "resources", label: `Resources (${props.resources.length})` },
+              { value: "prompts", label: `Prompts (${props.prompts.length})` },
+            ]}
+          />
+        }
+        padded={false}
+      >
+        {tab === "tools" && (
+          <div>
+            <div className="flex flex-wrap items-center gap-2 border-b border-line px-[18px] py-3">
+              <ListSearchField
+                value={search}
+                onChange={setSearch}
+                placeholder="Filter tools by name, description or permission..."
+                label="Filter MCP tools"
+                className="min-w-[220px] flex-1"
+              />
+              <SegmentedControl
+                label="Filter by access"
+                size="sm"
+                value={accessFilter}
+                onChange={setAccessFilter}
+                options={[
+                  { value: "all", label: "All" },
+                  { value: "read", label: "Read" },
+                  { value: "write", label: "Write" },
+                ]}
+              />
+              {!isFilteringTools && matchingCategoryNames.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setOpenCategories(allExpanded ? [] : matchingCategoryNames)}
+                >
+                  {allExpanded ? "Collapse all" : "Expand all"}
+                </Button>
+              )}
+            </div>
+
+            {groupedTools.length === 0 ? (
+              <div className="px-[18px] py-8 text-center text-sm text-muted-foreground">
+                No tools match the current filter.
+              </div>
+            ) : (
+              <Accordion
+                type="multiple"
+                value={effectiveOpenCategories}
+                onValueChange={(next) => {
+                  if (!isFilteringTools) setOpenCategories(next);
+                }}
+              >
+                {groupedTools.map((group) => (
+                  <AccordionItem key={group.category} value={group.category} className="last:border-b-0">
+                    <AccordionTrigger className="px-[18px] py-3 hover:no-underline hover:bg-muted/30">
+                      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2 pr-3">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-medium">{group.category}</span>
+                          <Badge variant="secondary" className="num text-[11px]">
+                            {group.tools.length}
+                          </Badge>
+                        </div>
+                        <span className="text-xs font-normal text-muted-foreground">
+                          {group.readCount} read · {group.writeCount} write
+                        </span>
+                      </div>
+                    </AccordionTrigger>
+                    <AccordionContent className="pb-0">
+                      <div className="divide-y divide-line border-t border-line bg-muted/10">
+                        {group.tools.map((tool) => (
+                          <div
+                            key={tool.name}
+                            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-[18px] py-2.5"
+                          >
+                            <div className="min-w-0 flex-[1_1_240px]">
+                              <span className="block font-mono text-xs text-foreground">{tool.name}</span>
+                              <span className="block truncate text-xs text-muted-foreground" title={tool.description}>
+                                {tool.title}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2">
+                              <Badge
+                                variant={tool.readOnly ? "secondary" : "default"}
+                                className="text-[10px] font-medium uppercase tracking-wide"
+                              >
+                                {tool.readOnly ? "Read" : "Write"}
+                              </Badge>
+                              <PermissionPill permission={tool.permission} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </AccordionContent>
+                  </AccordionItem>
+                ))}
+              </Accordion>
+            )}
+          </div>
+        )}
+
+        {tab === "resources" && (
+          <div className="divide-y divide-line">
+            {props.resources.map((resource) => (
+              <div
+                key={resource.uri}
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-[18px] py-2.5"
+              >
+                <div className="min-w-0 flex-[1_1_260px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="font-mono text-xs text-foreground">{resource.uri}</code>
+                    {resource.isTemplate && (
+                      <Badge variant="secondary" className="text-[10px] uppercase tracking-wide">
+                        Template
+                      </Badge>
+                    )}
+                  </div>
+                  <span className="block text-xs text-muted-foreground">
+                    {resource.name} — {resource.description}
+                  </span>
+                </div>
+                <PermissionPill permission={resource.permission} />
+              </div>
             ))}
-          </TableBody>
-        </Table>
+          </div>
+        )}
+
+        {tab === "prompts" && (
+          <div className="divide-y divide-line">
+            {props.prompts.map((prompt) => (
+              <div
+                key={prompt.name}
+                className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-[18px] py-3"
+              >
+                <div className="min-w-0 flex-[1_1_260px]">
+                  <span className="block font-mono text-xs text-foreground">{prompt.name}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {prompt.title} — {prompt.description}
+                  </span>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-1.5">
+                  {prompt.arguments.length === 0 ? (
+                    <span className="text-xs text-muted-foreground">No arguments</span>
+                  ) : (
+                    prompt.arguments.map((arg) => (
+                      <Badge
+                        key={arg.name}
+                        variant={arg.required ? "outline" : "secondary"}
+                        className="font-mono text-[11px]"
+                        title={arg.description}
+                      >
+                        {arg.name}
+                        {arg.required ? "*" : ""}
+                      </Badge>
+                    ))
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </SectionCard>
     </div>
   );
