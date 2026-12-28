@@ -50,7 +50,7 @@
         "next": "^16.5.3",
         "next-themes": "^0.4.6",
         "node-forge": "^1.4.5",
-        "nodemailer": "^10.6.7",
+        "nodemailer": "^11.1.0",
         "pg": "8.23.1",
         "postcss": "^8.5.35",
         "react": "^19.3.1",
@@ -1545,7 +1545,7 @@
 
     "node-releases": ["node-releases@2.0.69", "", {}, "sha512-d5F42lBs2joQkGNrIMVwWvM9wfSqvU/a3Lg+1GJMbNhflgOE6riYjwjkfCyNzNpvblWPeLIUn5Z78Rx6mAGXBg=="],
 
-    "nodemailer": ["nodemailer@10.6.7", "", {}, "sha512-oM3qCUHeOdWD7Y88IymeI/zl33dbg585hKl49e1inGhb5Z9fSOGSdrXXTCkbw6389t6Dhwf369nyF1z2tGnvLQ=="],
+    "nodemailer": ["nodemailer@11.1.0", "", {}, "sha512-Bg69Z1Pb+k6fYoeoyJsNLmRWflW+sINpDq8+Ad5QDyEOT32qk/NpH6elDIqkrcEe7PHLrlRN+RJZp6z0nDFN0w=="],
 
     "npm-run-path": ["npm-run-path@6.0.0", "", { "dependencies": { "path-key": "^4.0.0", "unicorn-magic": "^0.3.0" } }, ""],
 
