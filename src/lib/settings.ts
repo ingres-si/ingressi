@@ -142,6 +142,7 @@ export type GeoBlockSettings = {
   response_body: string;          // default "Forbidden"
   response_headers: Record<string, string>;
   redirect_url: string;           // if set, 302 redirect instead of status/body
+  abort?: boolean;                // if true, close connection without a response
 };
 
 type InstanceMode = "standalone" | "master" | "slave";

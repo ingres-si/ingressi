@@ -658,6 +658,8 @@ type ProxyHostMeta = {
   error_pages?: ErrorPageRule[];
   rate_limit?: ProxyHostRateLimit;
   headers?: ProxyHeadersConfig;
+  /** Per-host response compression via Caddy's encode handler (issue #434). */
+  compression?: boolean;
 };
 
 export type ProxyHost = {
@@ -700,6 +702,8 @@ export type ProxyHost = {
   rateLimit: ProxyHostRateLimit | null;
   /** Host-level request/response header rules (issue #430). */
   headers: ProxyHeadersConfig | null;
+  /** Per-host response compression via Caddy's encode handler (issue #434). */
+  compression: boolean;
   /** Free-form tags (src/lib/host-tags.ts); a custom role can be scoped to them. */
   tags: string[];
 };
@@ -741,6 +745,8 @@ export type ProxyHostInput = {
   rateLimit?: ProxyHostRateLimitInput | null;
   /** Host-level request/response header rules (issue #430); null removes them. */
   headers?: ProxyHeadersConfig | null;
+  /** Per-host response compression via Caddy's encode handler (issue #434). */
+  compression?: boolean;
   /** Free-form tags; an array of strings (or a comma-separated string). */
   tags?: string[] | null;
 };
@@ -1188,6 +1194,10 @@ function serializeMeta(meta: ProxyHostMeta | null | undefined) {
     normalized.headers = meta.headers;
   }
 
+  if (meta.compression === true) {
+    normalized.compression = true;
+  }
+
   return Object.keys(normalized).length > 0 ? JSON.stringify(normalized) : null;
 }
 
@@ -1538,6 +1548,7 @@ function parseMeta(value: string | null): ProxyHostMeta {
       error_pages: sanitizeErrorPageRules(parsed.error_pages),
       rate_limit: readStoredHostRateLimit(parsed.rate_limit) ?? undefined,
       headers: readStoredProxyHeadersConfig(parsed.headers) ?? undefined,
+      ...(parsed.compression === true ? { compression: true } : {}),
     };
   } catch (error) {
     console.warn("Failed to parse proxy host meta", error);
@@ -2333,6 +2344,17 @@ function buildMeta(
     }
   }
 
+  if (input.compression !== undefined) {
+    if (typeof input.compression !== "boolean") {
+      throw new ApiValidationError("compression must be a boolean");
+    }
+    if (input.compression) {
+      next.compression = true;
+    } else {
+      delete next.compression;
+    }
+  }
+
   if (input.rateLimit !== undefined) {
     const rateLimit = input.rateLimit === null ? null : normalizeProxyHostRateLimit(input.rateLimit);
     // Disabled without rules is the same as none: the host inherits the defaults.
@@ -2782,6 +2804,7 @@ function parseProxyHost(row: ProxyHostRow): ProxyHost {
     errorPages: meta.error_pages ?? [],
     rateLimit: meta.rate_limit ?? null,
     headers: meta.headers ?? null,
+    compression: Boolean(meta.compression),
     tags: parseStoredTags(row.tags),
   };
 }
@@ -3063,6 +3086,7 @@ export async function updateProxyHost(id: number, rawInput: Partial<ProxyHostInp
     ...(existing.errorPages && existing.errorPages.length > 0 ? { error_pages: existing.errorPages } : {}),
     ...(existing.rateLimit ? { rate_limit: existing.rateLimit } : {}),
     ...(existing.headers ? { headers: existing.headers } : {}),
+    ...(existing.compression ? { compression: true } : {}),
   };
   const meta = buildMeta(existingMeta, input, input.waf ? await getWafSettings() : null);
   if (

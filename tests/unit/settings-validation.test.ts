@@ -78,6 +78,8 @@ describe("REST settings runtime validation", () => {
       ...geoblock,
       trusted_proxies: ["not-a-network"],
     })).toThrow(/IP address or CIDR/);
+    expect(validateSettingsGroup("geoblock", { ...geoblock, abort: true })).toMatchObject({ abort: true });
+    expect(() => validateSettingsGroup("geoblock", { ...geoblock, abort: "yes" })).toThrow(/geoblock\.abort/);
   });
 
   // Coraza rejects a body limit above 1 GiB while Caddy loads the config, which

@@ -46,6 +46,7 @@ function list(id: number, name: string, overrides: Partial<AccessList> = {}): Ac
     denyStatus: 403,
     denyBody: null,
     denyRedirectUrl: null,
+    denyAbort: false,
     failClosed: false,
     skipAuthForAllowed: false,
     system: null,
@@ -184,6 +185,14 @@ describe('Access lists: a list', () => {
     expect(html).not.toContain('Add rule');
     expect(html).not.toContain('Delete list');
   });
+
+  it('renders Respond with / Abort request options in the editor (#386)', () => {
+    const html = renderEditor(list(4, 'Aborted', { denyAbort: true }));
+    expect(html).toContain('Respond with');
+    expect(html).toContain('Abort request');
+    expect(html).toContain('Closes the connection immediately without sending an HTTP response');
+    expect(html).not.toContain('id="access-list-status"');
+  });
 });
 
 describe('Access lists: Blocked sources', () => {
@@ -204,6 +213,14 @@ describe('Access lists: Blocked sources', () => {
     expect(html).toContain('Block a source');
     expect(html).toContain('403 · Forbidden');
     expect(html).toMatch(/href="\/access-lists\?tab=blocked-sources"[^>]*aria-current="page"|aria-current="page"[^>]*href="\/access-lists\?tab=blocked-sources"/);
+  });
+
+  it('shows Abort request summary when denyAbort is enabled (#386)', () => {
+    const html = renderToStaticMarkup(
+      createElement(BlockedSourcesClient, { list: { ...blocked, denyAbort: true }, stopped: null, listCount: 2, canWrite: true, trustedProxiesConfigured: false })
+    );
+    expect(html).toContain('Abort request');
+    expect(html).not.toContain('403 · Forbidden');
   });
 
   it('shows one line when nothing is blocked, and no actions when read-only', () => {

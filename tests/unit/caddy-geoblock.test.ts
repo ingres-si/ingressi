@@ -106,6 +106,35 @@ describe('resolveEffectiveGeoBlock', () => {
   it('ignores the global rules for a disabled host config in override mode', () => {
     expect(resolveEffectiveGeoBlock(globalGeoBlock, { geoblock_mode: 'override', geoblock: { ...globalGeoBlock, enabled: false } })).toBeNull();
   });
+
+  it('emits abort: true and omits response/redirect fields when abort is enabled (#386)', () => {
+    const handler = buildBlockerHandler({
+      ...globalGeoBlock,
+      abort: true,
+      redirect_url: 'https://example.com/blocked',
+      response_headers: { 'X-Block': '1' },
+    });
+    expect(handler.abort).toBe(true);
+    expect(handler).not.toHaveProperty('redirect_url');
+    expect(handler).not.toHaveProperty('response_status');
+    expect(handler).not.toHaveProperty('response_body');
+    expect(handler).not.toHaveProperty('response_headers');
+  });
+
+  it('merges abort with host overriding global and undefined inheriting global (#386)', () => {
+    const globalAbort = { ...globalGeoBlock, abort: true };
+    const inherited = resolveEffectiveGeoBlock(globalAbort, {
+      geoblock_mode: 'merge',
+      geoblock: { ...globalGeoBlock, enabled: true, block_countries: ['RU'] },
+    });
+    expect(inherited?.abort).toBe(true);
+
+    const overriddenOff = resolveEffectiveGeoBlock(globalAbort, {
+      geoblock_mode: 'merge',
+      geoblock: { ...globalGeoBlock, enabled: true, abort: false },
+    });
+    expect(overriddenOff?.abort).toBe(false);
+  });
 });
 
 describe('withDefaultGeoBlockTrustedProxies', () => {

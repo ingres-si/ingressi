@@ -317,6 +317,14 @@ export function RoutingSection() {
             checked={form.skipHttpsHostnameValidation}
             onChange={(skipHttpsHostnameValidation) => update((f) => ({ ...f, skipHttpsHostnameValidation }))}
           />
+          <ToggleRow
+            id="f-compression"
+            label="Response compression"
+            was="compression"
+            description="Compress responses with zstd or gzip when the upstream does not."
+            checked={form.compression}
+            onChange={(compression) => update((f) => ({ ...f, compression }))}
+          />
         </div>
       </EditorCard>
 

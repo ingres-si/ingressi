@@ -346,10 +346,11 @@ function validateGeoBlock(value: Record<string, unknown>): void {
     "allow_countries", "allow_continents", "allow_asns", "allow_cidrs", "allow_ips", "trusted_proxies",
     "fail_closed", "response_status", "response_body", "response_headers", "redirect_url",
   ];
-  onlyKeys(value, keys, "geoblock settings");
+  onlyKeys(value, [...keys, "abort"], "geoblock settings");
   for (const key of keys) required(value, key, "geoblock settings");
   booleanValue(value.enabled, "geoblock.enabled");
   booleanValue(value.fail_closed, "geoblock.fail_closed");
+  if (value.abort !== undefined) booleanValue(value.abort, "geoblock.abort");
   for (const key of ["block_countries", "allow_countries"]) {
     stringList(value[key], `geoblock.${key}`, (item, label) => {
       if (!/^[A-Z]{2}$/.test(item)) invalid(`${label} must be an uppercase ISO country code`);

@@ -559,6 +559,7 @@ export function GeoBlockFields({ initialValues, showModeSelector = true }: GeoBl
   const rawInitial = initialValues?.geoblock ?? null;
   const [enabled, setEnabled] = useState(rawInitial?.enabled ?? false);
   const [mode, setMode] = useState<GeoBlockMode>(initialValues?.geoblock_mode ?? "merge");
+  const [abort, setAbort] = useState(Boolean(rawInitial?.abort));
   const [resetKey, setResetKey] = useState(0);
   const [initial, setInitial] = useState<GeoBlockSettings | null>(rawInitial);
 
@@ -569,6 +570,7 @@ export function GeoBlockFields({ initialValues, showModeSelector = true }: GeoBl
   useEffect(() => {
     setEnabled(rawInitial?.enabled ?? false);
     setMode(initialValues?.geoblock_mode ?? "merge");
+    setAbort(Boolean(rawInitial?.abort));
     setInitial(rawInitial);
     setResetKey((k) => k + 1);
   }, [rawInitial]);
@@ -593,6 +595,7 @@ export function GeoBlockFields({ initialValues, showModeSelector = true }: GeoBl
       response_body: prev?.response_body ?? "Forbidden",
       response_headers: prev?.response_headers ?? {},
       redirect_url: prev?.redirect_url ?? "",
+      abort: prev?.abort ?? false,
     }));
     setResetKey((k) => k + 1);
   }
@@ -712,39 +715,74 @@ export function GeoBlockFields({ initialValues, showModeSelector = true }: GeoBl
 
                   <div className="border-t border-border" />
 
-                  <div className="grid grid-cols-3 gap-4">
-                    <div className="col-span-1">
-                      <label className="text-sm font-medium mb-1 block">Status Code</label>
-                      <Input
-                        name="geoblockResponseStatus"
-                        type="number"
-                        min={100}
-                        max={599}
-                        defaultValue={initial?.response_status ?? 403}
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="text-sm font-medium mb-1 block">Response Body</label>
-                      <Input
-                        name="geoblockResponseBody"
-                        defaultValue={initial?.response_body ?? "Forbidden"}
-                        className="h-8 text-sm"
-                      />
-                    </div>
-                    <div className="col-span-3">
-                      <label className="text-sm font-medium mb-1 block">Redirect URL</label>
-                      <Input
-                        name="geoblockRedirectUrl"
-                        defaultValue={initial?.redirect_url ?? ""}
-                        placeholder="https://example.com/blocked"
-                        className="h-8 text-sm"
-                      />
-                      <p className="text-xs text-muted-foreground mt-1">Sends a 302 there instead of the status and body.</p>
-                    </div>
+                  <input type="hidden" name="geoblockAbort" value={abort ? "on" : ""} />
+                  <div
+                    role="radiogroup"
+                    aria-label="Block response action"
+                    className="inline-flex w-fit rounded-lg border border-border bg-muted/40 p-0.5"
+                  >
+                    {[
+                      { value: false, label: "Respond with" },
+                      { value: true, label: "Abort request" },
+                    ].map((option) => (
+                      <button
+                        key={option.label}
+                        type="button"
+                        role="radio"
+                        aria-checked={abort === option.value}
+                        onClick={() => setAbort(option.value)}
+                        className={cn(
+                          "rounded-md px-3 py-1.5 text-sm transition-colors",
+                          abort === option.value
+                            ? "bg-background font-medium text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
                   </div>
+                  {abort && (
+                    <p className="m-0 text-xs text-muted-foreground">
+                      Closes the connection immediately without sending an HTTP response. Reverse proxies or CDNs in front of Ingressi may show a 502.
+                    </p>
+                  )}
 
-                  <ResponseHeadersEditor initialHeaders={initial?.response_headers ?? {}} />
+                  <div className={abort ? "hidden" : "flex flex-col gap-4"}>
+                    <div className="grid grid-cols-3 gap-4">
+                      <div className="col-span-1">
+                        <label className="text-sm font-medium mb-1 block">Status Code</label>
+                        <Input
+                          name="geoblockResponseStatus"
+                          type="number"
+                          min={100}
+                          max={599}
+                          defaultValue={initial?.response_status ?? 403}
+                          className="h-8 text-sm"
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <label className="text-sm font-medium mb-1 block">Response Body</label>
+                        <Input
+                          name="geoblockResponseBody"
+                          defaultValue={initial?.response_body ?? "Forbidden"}
+                          className="h-8 text-sm"
+                        />
+                      </div>
+                      <div className="col-span-3">
+                        <label className="text-sm font-medium mb-1 block">Redirect URL</label>
+                        <Input
+                          name="geoblockRedirectUrl"
+                          defaultValue={initial?.redirect_url ?? ""}
+                          placeholder="https://example.com/blocked"
+                          className="h-8 text-sm"
+                        />
+                        <p className="text-xs text-muted-foreground mt-1">Sends a 302 there instead of the status and body.</p>
+                      </div>
+                    </div>
+
+                    <ResponseHeadersEditor initialHeaders={initial?.response_headers ?? {}} />
+                  </div>
                 </div>
               </AccordionContent>
             </AccordionItem>

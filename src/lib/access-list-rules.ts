@@ -369,11 +369,12 @@ export type AccessListSettings = {
   denyStatus: number;
   denyBody: string | null;
   denyRedirectUrl: string | null;
+  denyAbort: boolean;
   failClosed: boolean;
   skipAuthForAllowed: boolean;
 };
 
-const SETTINGS_FIELDS = ["defaultAction", "denyStatus", "denyBody", "denyRedirectUrl", "failClosed", "skipAuthForAllowed"] as const;
+const SETTINGS_FIELDS = ["defaultAction", "denyStatus", "denyBody", "denyRedirectUrl", "denyAbort", "failClosed", "skipAuthForAllowed"] as const;
 
 /** The settings fields present in `input`, validated; missing fields are left out. */
 export function normalizeListSettings(input: Record<string, unknown>): Partial<AccessListSettings> {
@@ -416,6 +417,10 @@ export function normalizeListSettings(input: Record<string, unknown>): Partial<A
       }
     }
     out.denyRedirectUrl = url.length > 0 ? url : null;
+  }
+  if (input.denyAbort !== undefined) {
+    if (typeof input.denyAbort !== "boolean") invalid("denyAbort must be true or false");
+    out.denyAbort = input.denyAbort;
   }
   if (input.failClosed !== undefined) {
     if (typeof input.failClosed !== "boolean") invalid("failClosed must be true or false");

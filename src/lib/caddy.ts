@@ -523,6 +523,8 @@ type ProxyHostMeta = {
   rate_limit?: unknown;
   /** Host-level request/response headers (issue #430). */
   headers?: ProxyHeadersConfig;
+  /** Per-host response compression via Caddy's encode handler (issue #434). */
+  compression?: boolean;
 };
 
 type L4Meta = {
@@ -1022,6 +1024,7 @@ function mergeGeoBlockSettings(
     trusted_proxies: [...(global.trusted_proxies ?? []), ...(host.trusted_proxies ?? [])],
     // Host config wins for scalar fields
     fail_closed: host.fail_closed || global.fail_closed || false,
+    abort: host.abort ?? global.abort ?? false,
     response_status: host.response_status ?? global.response_status ?? 403,
     response_body: host.response_body ?? global.response_body ?? "Forbidden",
     response_headers: { ...(global.response_headers ?? {}), ...(host.response_headers ?? {}) },
@@ -1072,6 +1075,14 @@ export function withDefaultGeoBlockTrustedProxies(
   return { ...config, trusted_proxies: [...ranges] };
 }
 
+export function buildEncodeHandler(): Record<string, unknown> {
+  return {
+    handler: "encode",
+    encodings: { zstd: {}, gzip: {} },
+    prefer: ["zstd", "gzip"],
+  };
+}
+
 export function buildBlockerHandler(config: GeoBlockSettings): Record<string, unknown> {
   const handler: Record<string, unknown> = {
     handler: "blocker",
@@ -1094,7 +1105,9 @@ export function buildBlockerHandler(config: GeoBlockSettings): Record<string, un
   if (config.trusted_proxies?.length) handler.trusted_proxies = expandPrivateRanges(config.trusted_proxies);
   if (config.fail_closed) handler.fail_closed = true;
 
-  if (config.redirect_url) {
+  if (config.abort) {
+    handler.abort = true;
+  } else if (config.redirect_url) {
     handler.redirect_url = config.redirect_url;
   } else {
     if (config.response_status) handler.response_status = config.response_status;
@@ -1172,22 +1185,25 @@ function storedRuleValues(rule: AccessListRuleRecord): string[] {
 }
 
 /** A list's deny response as stored, checked again (an imported file is not trusted to be valid). */
-function storedDenyResponse(list: AccessListRecord): Pick<CompiledAccessList, "denyStatus" | "denyBody" | "denyRedirectUrl"> {
-  let response: Pick<CompiledAccessList, "denyStatus" | "denyBody" | "denyRedirectUrl"> = {
+function storedDenyResponse(list: AccessListRecord): Pick<CompiledAccessList, "denyStatus" | "denyBody" | "denyRedirectUrl" | "denyAbort"> {
+  let response: Pick<CompiledAccessList, "denyStatus" | "denyBody" | "denyRedirectUrl" | "denyAbort"> = {
     denyStatus: DEFAULT_DENY_STATUS,
     denyBody: null,
     denyRedirectUrl: null,
+    denyAbort: false,
   };
   try {
     const checked = normalizeListSettings({
       denyStatus: list.denyStatus,
       denyBody: list.denyBody,
       denyRedirectUrl: list.denyRedirectUrl,
+      denyAbort: Boolean(list.denyAbort),
     });
     response = {
       denyStatus: checked.denyStatus ?? DEFAULT_DENY_STATUS,
       denyBody: checked.denyBody ?? null,
       denyRedirectUrl: checked.denyRedirectUrl ?? null,
+      denyAbort: checked.denyAbort ?? false,
     };
   } catch {
     console.warn(`Access list ${list.id} has an invalid deny response; serving the default`);
@@ -1772,6 +1788,10 @@ async function buildProxyRoutes(
 
     if (monetized) {
       handlers.push(buildMonetizationGateHandler(row.id, monetized.gateToken));
+    }
+
+    if (meta.compression) {
+      handlers.push(buildEncodeHandler());
     }
 
     const lbConfig = parseLoadBalancerConfig(meta.load_balancer);

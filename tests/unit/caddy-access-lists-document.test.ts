@@ -210,7 +210,7 @@ describe('buildAccessListCaddyConfig', () => {
   const now = new Date().toISOString();
   const row = (overrides: Partial<typeof schema.accessLists.$inferSelect>) => ({
     id: 1, name: 'List', description: null, createdBy: null, createdAt: now, updatedAt: now,
-    defaultAction: 'allow', denyStatus: 403, denyBody: null, denyRedirectUrl: null, failClosed: false, skipAuthForAllowed: false, systemKey: null,
+    defaultAction: 'allow', denyStatus: 403, denyBody: null, denyRedirectUrl: null, denyAbort: false, failClosed: false, skipAuthForAllowed: false, systemKey: null,
     ...overrides,
   });
   const rule = (overrides: Partial<typeof schema.accessListRules.$inferSelect>) => ({
@@ -265,6 +265,19 @@ describe('buildAccessListCaddyConfig', () => {
     expect((config.namedRoutes.ingressi_acl_1 as any).handle[0].routes[0].handle[1]).toEqual({
       handler: 'static_response', status_code: 403, body: 'Forbidden',
     });
+  });
+
+  it('propagates denyAbort to both static and blocker handlers (#386)', () => {
+    const config = buildAccessListCaddyConfig(
+      [row({ denyAbort: true, denyRedirectUrl: 'https://example.com/blocked' })],
+      [rule({ id: 1, action: 'deny', kind: 'ip', matchValues: '["198.51.100.19"]' }), rule({ id: 2, position: 1, action: 'deny', kind: 'country', matchValues: '["KP"]' })],
+      null
+    );
+    const routes = (config.namedRoutes.ingressi_acl_1 as any).handle[0].routes;
+    expect(routes[0].handle[1]).toEqual({ handler: 'static_response', abort: true });
+    expect(routes[1].handle[0]).toMatchObject({ handler: 'blocker', abort: true });
+    expect(routes[1].handle[0]).not.toHaveProperty('redirect_url');
+    expect(routes[1].handle[0]).not.toHaveProperty('response_status');
   });
 
   it('keeps Blocked sources to deny rules and its default to allow, and never invokes it per host', () => {

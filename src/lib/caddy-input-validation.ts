@@ -142,6 +142,9 @@ function assertGeoBlock(geoblock: unknown, label: string): void {
   if (status !== undefined && status !== null && status !== 0 && !(Number.isInteger(status) && (status as number) >= 100 && (status as number) <= 599)) {
     throw new ApiValidationError(`${label}.response_status must be a status code from 100 to 599`);
   }
+  if (g.abort !== undefined && g.abort !== null && typeof g.abort !== "boolean") {
+    throw new ApiValidationError(`${label}.abort must be true or false`);
+  }
   const redirect = g.redirect_url;
   if (redirect !== undefined && redirect !== null && redirect !== "") {
     // Go's url.ParseRequestURI: an absolute URL or an absolute path, no spaces or control characters.

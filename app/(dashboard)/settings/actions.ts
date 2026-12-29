@@ -1054,7 +1054,8 @@ async function updateGeoBlockSettingsActionUnlocked(_prevState: ActionResult | n
       response_status: responseStatus,
       response_body: responseBody,
       response_headers: parseGeoBlockResponseHeaders(formData),
-      redirect_url: redirectUrl
+      redirect_url: redirectUrl,
+      abort: parseGeoBlockCheckbox(formData.get("geoblockAbort"))
     };
 
     await saveGeoBlockSettings(config);

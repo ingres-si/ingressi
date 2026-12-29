@@ -292,6 +292,11 @@ const settingsProperties = {
     format: "uri",
     description: "When set, a denied request gets a 302 to this HTTP or HTTPS URL instead of the status and body.",
   },
+  denyAbort: {
+    type: "boolean",
+    description:
+      "When true, abort the connection immediately without sending a response (takes precedence over denyRedirectUrl and denyStatus/denyBody). Default false.",
+  },
   failClosed: {
     type: "boolean",
     description:

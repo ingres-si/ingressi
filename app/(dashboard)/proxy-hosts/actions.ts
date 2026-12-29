@@ -412,6 +412,7 @@ function parseGeoBlockConfig(formData: FormData): {
     response_body: parseOptionalText(formData.get("geoblockResponseBody")) ?? "Forbidden",
     response_headers: parseResponseHeaders(formData),
     redirect_url: parseRedirectUrl(formData.get("geoblockRedirectUrl")),
+    abort: formData.get("geoblockAbort") === "on",
   };
 
   return { geoblock: config, geoblockMode: mode };
@@ -723,6 +724,7 @@ export async function createProxyHostAction(
         sslForced: formData.has("sslForcedPresent") ? parseCheckbox(formData.get("sslForced")) : undefined,
         hstsSubdomains: parseCheckbox(formData.get("hstsSubdomains")),
         skipHttpsHostnameValidation: parseCheckbox(formData.get("skipHttpsHostnameValidation")),
+        compression: formData.has("compressionPresent") ? parseCheckbox(formData.get("compression")) : undefined,
         enabled: parseCheckbox(formData.get("enabled")),
         customPreHandlersJson: parseOptionalText(formData.get("customPreHandlersJson")),
         customReverseProxyJson: parseOptionalText(formData.get("customReverseProxyJson")),
@@ -833,6 +835,7 @@ export async function updateProxyHostAction(
           : undefined,
         hstsSubdomains: boolField("hstsSubdomains"),
         skipHttpsHostnameValidation: boolField("skipHttpsHostnameValidation"),
+        compression: boolField("compression"),
         enabled: boolField("enabled"),
         customPreHandlersJson: formData.has("customPreHandlersJson")
           ? parseOptionalText(formData.get("customPreHandlersJson"))

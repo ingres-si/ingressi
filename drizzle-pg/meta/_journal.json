@@ -127,6 +127,13 @@
       "when": 1798239899440,
       "tag": "0069_mcp_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1798500000000,
+      "tag": "0070_access_list_deny_abort",
+      "breakpoints": true
     }
   ]
 }

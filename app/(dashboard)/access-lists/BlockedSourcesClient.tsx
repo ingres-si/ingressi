@@ -311,6 +311,7 @@ function ResponseDialog({
   const [status, setStatus] = useState("");
   const [body, setBody] = useState("");
   const [redirect, setRedirect] = useState("");
+  const [abort, setAbort] = useState(false);
   const [failClosed, setFailClosed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -320,13 +321,14 @@ function ResponseDialog({
     setStatus(String(list.denyStatus ?? DEFAULT_DENY_STATUS));
     setBody(list.denyBody ?? "");
     setRedirect(list.denyRedirectUrl ?? "");
+    setAbort(Boolean(list.denyAbort));
     setFailClosed(list.failClosed);
     setError(null);
   }, [open, list]);
 
   const submit = async () => {
     const code = Number(status.trim());
-    if (!redirect.trim() && (!Number.isInteger(code) || code < 400 || code > 599)) {
+    if (!abort && !redirect.trim() && (!Number.isInteger(code) || code < 400 || code > 599)) {
       setError("The status of a denied request must be from 400 to 599");
       return;
     }
@@ -334,9 +336,10 @@ function ResponseDialog({
     setError(null);
     try {
       const result = await saveBlockedSourcesAction({
-        denyStatus: Number.isInteger(code) ? code : DEFAULT_DENY_STATUS,
+        denyStatus: Number.isInteger(code) && code >= 400 && code <= 599 ? code : DEFAULT_DENY_STATUS,
         denyBody: body.length > 0 ? body : null,
         denyRedirectUrl: redirect.trim() || null,
+        denyAbort: abort,
         failClosed,
         ...(list.updatedAt ? { expectedUpdatedAt: list.updatedAt } : {}),
       });
@@ -366,22 +369,56 @@ function ResponseDialog({
             void submit();
           }}
         >
-          <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="blocked-status">Status</Label>
-              <Input id="blocked-status" inputMode="numeric" className="h-9 font-mono" value={status} disabled={redirect.trim() !== ""} onChange={(event) => setStatus(event.target.value)} />
-            </div>
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <Label htmlFor="blocked-body">Body</Label>
-              <Input id="blocked-body" className="h-9" placeholder={DEFAULT_DENY_BODY} maxLength={4096} value={body} disabled={redirect.trim() !== ""} onChange={(event) => setBody(event.target.value)} />
-            </div>
+          <div
+            role="radiogroup"
+            aria-label="Denied request action"
+            className="inline-flex w-fit rounded-lg border border-border bg-muted/40 p-0.5"
+          >
+            {[
+              { value: false, label: "Respond with" },
+              { value: true, label: "Abort request" },
+            ].map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                role="radio"
+                aria-checked={abort === option.value}
+                onClick={() => setAbort(option.value)}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-[13px] transition-colors",
+                  abort === option.value
+                    ? "bg-background font-medium text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {option.label}
+              </button>
+            ))}
           </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="blocked-redirect">
-              Or redirect to <span className="font-normal text-muted-foreground">(optional)</span>
-            </Label>
-            <Input id="blocked-redirect" className="h-9 font-mono" placeholder="https://example.com/blocked" value={redirect} onChange={(event) => setRedirect(event.target.value)} />
-          </div>
+          {abort ? (
+            <p className="m-0 text-xs text-muted-foreground">
+              Closes the connection immediately without sending an HTTP response. Reverse proxies or CDNs in front of Ingressi may show a 502.
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="blocked-status">Status</Label>
+                  <Input id="blocked-status" inputMode="numeric" className="h-9 font-mono" value={status} disabled={redirect.trim() !== ""} onChange={(event) => setStatus(event.target.value)} />
+                </div>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor="blocked-body">Body</Label>
+                  <Input id="blocked-body" className="h-9" placeholder={DEFAULT_DENY_BODY} maxLength={4096} value={body} disabled={redirect.trim() !== ""} onChange={(event) => setBody(event.target.value)} />
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="blocked-redirect">
+                  Or redirect to <span className="font-normal text-muted-foreground">(optional)</span>
+                </Label>
+                <Input id="blocked-redirect" className="h-9 font-mono" placeholder="https://example.com/blocked" value={redirect} onChange={(event) => setRedirect(event.target.value)} />
+              </div>
+            </>
+          )}
           {(trustedProxiesConfigured || list.failClosed) && (
             <div className="flex items-start gap-3.5">
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -480,9 +517,11 @@ export default function BlockedSourcesClient({ list, stopped, listCount, canWrit
     </Button>
   );
 
-  const response = list.denyRedirectUrl
-    ? `Redirect to ${list.denyRedirectUrl}`
-    : `${list.denyStatus ?? DEFAULT_DENY_STATUS} · ${list.denyBody || DEFAULT_DENY_BODY}`;
+  const response = list.denyAbort
+    ? "Abort request"
+    : list.denyRedirectUrl
+      ? `Redirect to ${list.denyRedirectUrl}`
+      : `${list.denyStatus ?? DEFAULT_DENY_STATUS} · ${list.denyBody || DEFAULT_DENY_BODY}`;
 
   return (
     <div className="flex min-w-0 flex-col gap-4">

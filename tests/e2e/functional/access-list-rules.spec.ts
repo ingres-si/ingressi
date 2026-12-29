@@ -20,19 +20,30 @@ const DOMAIN = 'func-acl.test';
 const OPEN_DOMAIN = 'func-acl-open.test';
 const ECHO_BODY = 'echo-ok';
 
+async function waitForAbort(domain: string, timeoutMs = 20_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await httpGet(domain);
+    } catch {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error(`Route for "${domain}" did not begin aborting connections after ${timeoutMs}ms`);
+}
+
 test.describe.serial('Access list rules', () => {
   let listId: number | null = null;
   const hostIds: number[] = [];
 
   test.afterAll(async () => {
     const request = await playwrightRequest.newContext({ storageState: resolve(__dirname, '../../.auth/admin.json') });
-    // Never leave anything blocked for the specs that follow.
-    const entries = await request.get(`${API}/access-lists/blocked-sources/entries`);
-    if (entries.ok()) {
-      for (const entry of (await entries.json()) as Array<{ id: number }>) {
-        await request.delete(`${API}/access-lists/blocked-sources/entries/${entry.id}`, { headers: HEADERS });
-      }
-    }
+    // Never leave anything blocked or aborting for the specs that follow.
+    await request.put(`${API}/access-lists/blocked-sources`, {
+      headers: HEADERS,
+      data: { denyAbort: false, denyStatus: 403, denyBody: null, denyRedirectUrl: null, rules: [] },
+    });
     for (const id of hostIds) await request.delete(`${API}/proxy-hosts/${id}`, { headers: HEADERS });
     if (listId !== null) await request.delete(`${API}/access-lists/${listId}`, { headers: HEADERS });
     await request.dispose();
@@ -123,6 +134,54 @@ test.describe.serial('Access list rules', () => {
 
     const unblock = await request.delete(`${API}/access-lists/blocked-sources/entries/${entry.id}`, { headers: HEADERS });
     expect(unblock.status()).toBe(200);
+    await waitForStatus(OPEN_DOMAIN, 200);
+  });
+
+  test('denyAbort closes connections for IP deny rules (static_response abort) (#386)', async ({ request }) => {
+    const update = await request.put(`${API}/access-lists/${listId}`, {
+      headers: HEADERS,
+      data: {
+        denyAbort: true,
+        rules: [{ action: 'deny', kind: 'ip', values: ['private_ranges'] }],
+      },
+    });
+    expect(update.status()).toBe(200);
+    await waitForAbort(DOMAIN);
+    await expect(httpGet(DOMAIN)).rejects.toThrow();
+    expect((await httpGet(OPEN_DOMAIN)).status).toBe(200);
+  });
+
+  test('denyAbort closes connections via caddy-blocker when a country allow precedes default deny (#386)', async ({ request }) => {
+    const update = await request.put(`${API}/access-lists/${listId}`, {
+      headers: HEADERS,
+      data: {
+        denyAbort: true,
+        defaultAction: 'deny',
+        rules: [{ action: 'allow', kind: 'country', values: ['IT'] }],
+      },
+    });
+    expect(update.status()).toBe(200);
+    await waitForAbort(DOMAIN);
+    await expect(httpGet(DOMAIN)).rejects.toThrow();
+  });
+
+  test('Blocked sources with denyAbort closes connections and restores cleanly (#386)', async ({ request }) => {
+    const block = await request.put(`${API}/access-lists/blocked-sources`, {
+      headers: HEADERS,
+      data: {
+        denyAbort: true,
+        rules: [{ action: 'deny', kind: 'ip', values: ['private_ranges'] }],
+      },
+    });
+    expect(block.status()).toBe(200);
+    await waitForAbort(OPEN_DOMAIN);
+    await expect(httpGet(OPEN_DOMAIN)).rejects.toThrow();
+
+    const reset = await request.put(`${API}/access-lists/blocked-sources`, {
+      headers: HEADERS,
+      data: { denyAbort: false, denyStatus: 403, denyBody: null, denyRedirectUrl: null, rules: [] },
+    });
+    expect(reset.status()).toBe(200);
     await waitForStatus(OPEN_DOMAIN, 200);
   });
 });

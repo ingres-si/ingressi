@@ -294,49 +294,83 @@ export function GeoBlockCard() {
                 checked={geo.failClosed}
                 onChange={(failClosed) => set({ failClosed })}
               />
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-x-4 gap-y-3">
-                <TextField id="f-geo-status" name="geoblockResponseStatus" label="Status code" value={geo.responseStatus} onChange={(responseStatus) => set({ responseStatus })} inputMode="numeric" mono />
-                <TextField id="f-geo-body" name="geoblockResponseBody" label="Response body" value={geo.responseBody} onChange={(responseBody) => set({ responseBody })} />
-                <TextField
-                  id="f-geo-redirect"
-                  name="geoblockRedirectUrl"
-                  label="Redirect to, optional"
-                  value={geo.redirectUrl}
-                  onChange={(redirectUrl) => set({ redirectUrl })}
-                  placeholder="https://example.com/blocked"
-                  hint="Sends a 302 there instead of the status and body."
-                  mono
-                />
-              </div>
-              <div className="flex flex-col gap-2">
-                <span className="text-[13px] font-medium">Response headers</span>
-                {geo.headers.map((row, index) => (
-                  <div key={row.key} className="flex flex-col gap-1">
-                    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px] gap-2">
-                      <Input
-                        id={`f-geo-header-${index}`}
-                        aria-label={`Response header ${index + 1} name`}
-                        value={row.name}
-                        placeholder="Header"
-                        className="num"
-                        onChange={(event) => set({ headers: geo.headers.map((current) => (current.key === row.key ? { ...current, name: event.target.value } : current)) })}
-                      />
-                      <Input
-                        aria-label={`Response header ${index + 1} value`}
-                        value={row.value}
-                        placeholder="Value"
-                        className="num"
-                        onChange={(event) => set({ headers: geo.headers.map((current) => (current.key === row.key ? { ...current, value: event.target.value } : current)) })}
-                      />
-                      <RemoveButton label={`Remove response header ${index + 1}`} onClick={() => set({ headers: geo.headers.filter((current) => current.key !== row.key) })} />
-                    </div>
-                    <FieldError id={`f-geo-header-${index}`} />
-                  </div>
+              <div
+                role="radiogroup"
+                aria-label="Block response action"
+                className="inline-flex w-fit rounded-lg border border-border bg-muted/40 p-0.5"
+              >
+                {[
+                  { value: false, label: "Respond with" },
+                  { value: true, label: "Abort request" },
+                ].map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={geo.abort === option.value}
+                    onClick={() => set({ abort: option.value })}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-[13px] transition-colors",
+                      geo.abort === option.value
+                        ? "bg-background font-medium text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {option.label}
+                  </button>
                 ))}
-                <div>
-                  <AddButton onClick={() => set({ headers: [...geo.headers, { key: rowKey("gh"), name: "", value: "" }] })}>Add header</AddButton>
-                </div>
               </div>
+              {geo.abort ? (
+                <p className="m-0 text-xs text-muted-foreground">
+                  Closes the connection immediately without sending an HTTP response. Reverse proxies or CDNs in front of Ingressi may show a 502.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-x-4 gap-y-3">
+                    <TextField id="f-geo-status" name="geoblockResponseStatus" label="Status code" value={geo.responseStatus} onChange={(responseStatus) => set({ responseStatus })} inputMode="numeric" mono />
+                    <TextField id="f-geo-body" name="geoblockResponseBody" label="Response body" value={geo.responseBody} onChange={(responseBody) => set({ responseBody })} />
+                    <TextField
+                      id="f-geo-redirect"
+                      name="geoblockRedirectUrl"
+                      label="Redirect to, optional"
+                      value={geo.redirectUrl}
+                      onChange={(redirectUrl) => set({ redirectUrl })}
+                      placeholder="https://example.com/blocked"
+                      hint="Sends a 302 there instead of the status and body."
+                      mono
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <span className="text-[13px] font-medium">Response headers</span>
+                    {geo.headers.map((row, index) => (
+                      <div key={row.key} className="flex flex-col gap-1">
+                        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px] gap-2">
+                          <Input
+                            id={`f-geo-header-${index}`}
+                            aria-label={`Response header ${index + 1} name`}
+                            value={row.name}
+                            placeholder="Header"
+                            className="num"
+                            onChange={(event) => set({ headers: geo.headers.map((current) => (current.key === row.key ? { ...current, name: event.target.value } : current)) })}
+                          />
+                          <Input
+                            aria-label={`Response header ${index + 1} value`}
+                            value={row.value}
+                            placeholder="Value"
+                            className="num"
+                            onChange={(event) => set({ headers: geo.headers.map((current) => (current.key === row.key ? { ...current, value: event.target.value } : current)) })}
+                          />
+                          <RemoveButton label={`Remove response header ${index + 1}`} onClick={() => set({ headers: geo.headers.filter((current) => current.key !== row.key) })} />
+                        </div>
+                        <FieldError id={`f-geo-header-${index}`} />
+                      </div>
+                    ))}
+                    <div>
+                      <AddButton onClick={() => set({ headers: [...geo.headers, { key: rowKey("gh"), name: "", value: "" }] })}>Add header</AddButton>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </>

@@ -287,17 +287,19 @@ export function validateForm(form: HostForm, context: ValidationContext): FieldE
   // Security: geo blocking
   const geo = form.geoblock;
   if (geo.enabled) {
-    checkInteger(errors, "f-geo-status", geo.responseStatus, 100, 599, "security", "a status code");
-    if (geo.redirectUrl.trim() && !isHttpUrl(geo.redirectUrl.trim())) {
-      errors["f-geo-redirect"] = { message: "Enter an http:// or https:// address.", section: "security" };
+    if (!geo.abort) {
+      checkInteger(errors, "f-geo-status", geo.responseStatus, 100, 599, "security", "a status code");
+      if (geo.redirectUrl.trim() && !isHttpUrl(geo.redirectUrl.trim())) {
+        errors["f-geo-redirect"] = { message: "Enter an http:// or https:// address.", section: "security" };
+      }
+      geo.headers.forEach((row, index) => {
+        if (row.name.trim() && !/^[a-zA-Z0-9\-_]+$/.test(row.name.trim())) {
+          errors[`f-geo-header-${index}`] = { message: "Header names use letters, digits, - and _.", section: "security" };
+        }
+      });
     }
     const badRange = [...geo.blockCidrs, ...geo.allowCidrs].find((cidr) => !CIDR.test(cidr));
     if (badRange) errors["f-geo-ranges"] = { message: `${badRange} is not a range such as 10.0.0.0/8.`, section: "security" };
-    geo.headers.forEach((row, index) => {
-      if (row.name.trim() && !/^[a-zA-Z0-9\-_]+$/.test(row.name.trim())) {
-        errors[`f-geo-header-${index}`] = { message: "Header names use letters, digits, - and _.", section: "security" };
-      }
-    });
   }
   // Access
   const sourcesError = (value: string): string | null => {

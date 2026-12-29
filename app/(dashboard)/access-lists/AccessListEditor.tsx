@@ -417,7 +417,7 @@ export function AccessListEditor({
       if (error) return `Rule ${draft.rules.indexOf(rule) + 1}: ${error}`;
     }
     const status = Number(draft.denyStatus.trim());
-    if (!draft.denyRedirectUrl.trim() && (!Number.isInteger(status) || status < 400 || status > 599)) {
+    if (!draft.denyAbort && !draft.denyRedirectUrl.trim() && (!Number.isInteger(status) || status < 400 || status > 599)) {
       return "The status of a denied request must be from 400 to 599";
     }
     return null;
@@ -628,44 +628,79 @@ export function AccessListEditor({
 
           <SectionCard id="denied" title="Denied requests" divided={false}>
             <div className="flex flex-col gap-3 px-[18px] pb-[18px]">
-              <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="access-list-status" className="text-[13px]">Status</Label>
-                  <Input
-                    id="access-list-status"
-                    inputMode="numeric"
-                    className="h-9 font-mono text-[13px]"
-                    value={draft.denyStatus}
-                    disabled={!canWrite || draft.denyRedirectUrl.trim() !== ""}
-                    onChange={(event) => setDraft({ ...draft, denyStatus: event.target.value })}
-                  />
-                </div>
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <Label htmlFor="access-list-body" className="text-[13px]">Body</Label>
-                  <Input
-                    id="access-list-body"
-                    className="h-9 text-[13px]"
-                    value={draft.denyBody}
-                    placeholder="Forbidden"
-                    maxLength={4096}
-                    disabled={!canWrite || draft.denyRedirectUrl.trim() !== ""}
-                    onChange={(event) => setDraft({ ...draft, denyBody: event.target.value })}
-                  />
-                </div>
+              <div
+                role="radiogroup"
+                aria-label="Denied request action"
+                className="inline-flex w-fit rounded-lg border border-border bg-muted/40 p-0.5"
+              >
+                {[
+                  { abort: false, label: "Respond with" },
+                  { abort: true, label: "Abort request" },
+                ].map((option) => (
+                  <button
+                    key={option.label}
+                    type="button"
+                    role="radio"
+                    aria-checked={draft.denyAbort === option.abort}
+                    disabled={!canWrite}
+                    onClick={() => setDraft({ ...draft, denyAbort: option.abort })}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 text-[13px] transition-colors disabled:opacity-50",
+                      draft.denyAbort === option.abort
+                        ? "bg-background font-medium text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                ))}
               </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="access-list-redirect" className="text-[13px]">
-                  Or redirect to <span className="font-normal text-muted-foreground">(optional)</span>
-                </Label>
-                <Input
-                  id="access-list-redirect"
-                  className="h-9 font-mono text-[13px]"
-                  value={draft.denyRedirectUrl}
-                  placeholder="https://example.com/not-available"
-                  disabled={!canWrite}
-                  onChange={(event) => setDraft({ ...draft, denyRedirectUrl: event.target.value })}
-                />
-              </div>
+              {draft.denyAbort ? (
+                <p className="m-0 text-xs text-muted-foreground">
+                  Closes the connection immediately without sending an HTTP response. Reverse proxies or CDNs in front of Ingressi may show a 502.
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="access-list-status" className="text-[13px]">Status</Label>
+                      <Input
+                        id="access-list-status"
+                        inputMode="numeric"
+                        className="h-9 font-mono text-[13px]"
+                        value={draft.denyStatus}
+                        disabled={!canWrite || draft.denyRedirectUrl.trim() !== ""}
+                        onChange={(event) => setDraft({ ...draft, denyStatus: event.target.value })}
+                      />
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-1.5">
+                      <Label htmlFor="access-list-body" className="text-[13px]">Body</Label>
+                      <Input
+                        id="access-list-body"
+                        className="h-9 text-[13px]"
+                        value={draft.denyBody}
+                        placeholder="Forbidden"
+                        maxLength={4096}
+                        disabled={!canWrite || draft.denyRedirectUrl.trim() !== ""}
+                        onChange={(event) => setDraft({ ...draft, denyBody: event.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="access-list-redirect" className="text-[13px]">
+                      Or redirect to <span className="font-normal text-muted-foreground">(optional)</span>
+                    </Label>
+                    <Input
+                      id="access-list-redirect"
+                      className="h-9 font-mono text-[13px]"
+                      value={draft.denyRedirectUrl}
+                      placeholder="https://example.com/not-available"
+                      disabled={!canWrite}
+                      onChange={(event) => setDraft({ ...draft, denyRedirectUrl: event.target.value })}
+                    />
+                  </div>
+                </>
+              )}
               <div className="flex items-start gap-3.5 pt-1">
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <Label htmlFor="access-list-skip-auth" className="text-[13px]">Skip Basic Auth for allowed addresses</Label>

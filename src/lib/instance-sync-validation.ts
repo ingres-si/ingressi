@@ -80,6 +80,7 @@ function isAccessList(value: unknown): value is SyncPayload["data"]["accessLists
     (value.denyStatus === undefined || isNumber(value.denyStatus)) &&
     (value.denyBody === undefined || isNullableString(value.denyBody)) &&
     (value.denyRedirectUrl === undefined || isNullableString(value.denyRedirectUrl)) &&
+    (value.denyAbort === undefined || isBoolean(value.denyAbort)) &&
     (value.failClosed === undefined || isBoolean(value.failClosed)) &&
     (value.skipAuthForAllowed === undefined || isBoolean(value.skipAuthForAllowed)) &&
     (value.systemKey === undefined || isNullableString(value.systemKey))
@@ -114,6 +115,7 @@ function validateAccessListContent(list: Record<string, unknown>): string | null
       denyStatus: list.denyStatus,
       denyBody: list.denyBody,
       denyRedirectUrl: list.denyRedirectUrl,
+      denyAbort: list.denyAbort,
     });
   } catch {
     return `Access list ${list.id} has invalid rule settings`;

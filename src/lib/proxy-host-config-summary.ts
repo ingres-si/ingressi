@@ -66,6 +66,7 @@ function routing(host: ProxyHost): string {
   const checks = lb && (lb.activeHealthCheck?.enabled || lb.passiveHealthCheck?.enabled);
   parts.push(checks ? "health checks on" : "no health checks");
   if (host.locationRules.length > 0) parts.push(plural(host.locationRules.length, "path route"));
+  if (host.compression) parts.push("compression on");
   return parts.join(" · ");
 }
 

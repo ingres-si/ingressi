@@ -16,6 +16,7 @@ function host(extra: Partial<ProxyHost> = {}): ProxyHost {
     hstsSubdomains: false,
     preserveHostHeader: true,
     skipHttpsHostnameValidation: false,
+    compression: false,
     enabled: true,
     createdAt: '2026-06-03T00:00:00.000Z',
     updatedAt: '2026-06-03T00:00:00.000Z',
@@ -112,6 +113,11 @@ describe('hostConfigSummaries', () => {
   it('says when the WAF follows the global settings', () => {
     const [, security] = hostConfigSummaries(host(), { ...NONE, wafMode: 'detection_only' }, ACME);
     expect(security.summary).toBe('WAF detection only (global settings) · no rate limit');
+  });
+
+  it('says when response compression is enabled (#434)', () => {
+    const [routing] = hostConfigSummaries(host({ compression: true }), NONE, ACME);
+    expect(routing.summary).toBe('1 upstream over HTTPS · no health checks · compression on');
   });
 
   it('formats days in UTC', () => {

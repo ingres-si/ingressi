@@ -230,6 +230,8 @@ export const accessLists = sqliteTable(
     denyBody: text("denyBody"),
     /** When set, a denied request gets a 302 to this URL instead. */
     denyRedirectUrl: text("denyRedirectUrl"),
+    /** When true, abort the connection immediately without sending a response. */
+    denyAbort: integer("denyAbort", { mode: "boolean" }).notNull().default(false),
     /** Deny when the client address cannot be worked out behind a trusted proxy. */
     failClosed: integer("failClosed", { mode: "boolean" }).notNull().default(false),
     /** Clients matching an allow address rule skip the list's Basic Auth. */

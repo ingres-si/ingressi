@@ -30,7 +30,7 @@ require (
 	github.com/caddyserver/caddy/v2 v2.11.9
 	github.com/corazawaf/coraza-caddy/v2 v2.7.1
 	github.com/corazawaf/coraza/v3 v3.9.0
-	github.com/fuomag9/caddy-blocker-plugin v0.0.0-20261108162404-6723383546a3
+	github.com/fuomag9/caddy-blocker-plugin v0.0.0-20261229223727-8c2d728a072f
 	github.com/mholt/caddy-l4 v0.1.3
 	github.com/mholt/caddy-ratelimit v0.1.1-0.20260612195517-5625512f24f6
 	github.com/pberkel/caddy-storage-redis v1.9.0

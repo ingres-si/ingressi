@@ -3622,6 +3622,7 @@ const spec = {
           response_body: { type: "string", example: "Forbidden" },
           response_headers: { type: "object", additionalProperties: { type: "string" }, example: { "Content-Type": "text/plain", "X-Custom": "blocked" }, description: "Custom response headers (header name → value)" },
           redirect_url: { type: "string", description: "If set, 302 redirect instead of status/body" },
+          abort: { type: "boolean", description: "If true, abort the connection immediately without sending a response (takes precedence over redirect_url and status/body)" },
         },
       },
       WafConfig: {
@@ -3891,6 +3892,7 @@ const spec = {
           hstsSubdomains: { type: "boolean" },
           preserveHostHeader: { type: "boolean" },
           skipHttpsHostnameValidation: { type: "boolean" },
+          compression: { type: "boolean", description: "Compress responses with zstd or gzip using Caddy's encode handler (default false)" },
           enabled: { type: "boolean" },
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
@@ -3942,6 +3944,7 @@ const spec = {
           hstsSubdomains: { type: "boolean" },
           preserveHostHeader: { type: "boolean" },
           skipHttpsHostnameValidation: { type: "boolean" },
+          compression: { type: "boolean", description: "Compress responses with zstd or gzip using Caddy's encode handler (default false)" },
           enabled: { type: "boolean" },
           customReverseProxyJson: { type: ["string", "null"] },
           customPreHandlersJson: { type: ["string", "null"] },

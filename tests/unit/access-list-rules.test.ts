@@ -197,6 +197,9 @@ describe('list settings', () => {
     expect(() => normalizeListSettings({ defaultAction: 'block' })).toThrow(/defaultAction/);
     expect(() => normalizeListSettings({ failClosed: 'yes' })).toThrow(/failClosed/);
     expect(() => normalizeListSettings({ skipAuthForAllowed: 'yes' })).toThrow(/skipAuthForAllowed/);
+    expect(normalizeListSettings({ denyAbort: true }).denyAbort).toBe(true);
+    expect(normalizeListSettings({ denyAbort: false }).denyAbort).toBe(false);
+    expect(() => normalizeListSettings({ denyAbort: 'yes' })).toThrow(/denyAbort/);
     expect(() => normalizeListSettings({ denyBody: 'x'.repeat(4097) })).toThrow(/4096/);
     expect(() => normalizeListSettings({ denyBody: 'a\u0007' })).toThrow(/control/);
     expect(normalizeListSettings({ denyBody: '<h1>Gone</h1>\nBye' }).denyBody).toBe('<h1>Gone</h1>\nBye');

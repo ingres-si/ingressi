@@ -46,6 +46,7 @@ export type AccessListDraft = {
   denyStatus: string;
   denyBody: string;
   denyRedirectUrl: string;
+  denyAbort: boolean;
   failClosed: boolean;
   skipAuthForAllowed: boolean;
   members: DraftMember[];
@@ -66,6 +67,7 @@ type ListLike = {
   denyStatus: number;
   denyBody: string | null;
   denyRedirectUrl: string | null;
+  denyAbort: boolean;
   failClosed: boolean;
   skipAuthForAllowed: boolean;
   entries: ReadonlyArray<{ id: number; username: string; createdAt: string }>;
@@ -95,6 +97,7 @@ export function draftFromList(list: ListLike): AccessListDraft {
     denyStatus: String(list.denyStatus ?? DEFAULT_DENY_STATUS),
     denyBody: list.denyBody ?? "",
     denyRedirectUrl: list.denyRedirectUrl ?? "",
+    denyAbort: list.denyAbort,
     failClosed: list.failClosed,
     skipAuthForAllowed: list.skipAuthForAllowed,
     members: list.entries.map((entry) => ({
@@ -155,6 +158,7 @@ function comparable(draft: AccessListDraft) {
     denyStatus: draft.denyStatus.trim(),
     denyBody: draft.denyBody,
     denyRedirectUrl: draft.denyRedirectUrl.trim(),
+    denyAbort: draft.denyAbort,
     failClosed: draft.failClosed,
     skipAuthForAllowed: draft.skipAuthForAllowed,
     members: draft.members.map((member) => ({
@@ -186,9 +190,15 @@ export function draftToSave(draft: AccessListDraft, options: { system: boolean; 
       note: rule.note.trim() || null,
       expiresAt: rule.expiresAt || null,
     })),
-    denyStatus: Number.isInteger(denyStatus) ? denyStatus : (draft.denyStatus as unknown as number),
+    denyStatus:
+      draft.denyAbort && (!Number.isInteger(denyStatus) || denyStatus < 400 || denyStatus > 599)
+        ? DEFAULT_DENY_STATUS
+        : Number.isInteger(denyStatus)
+          ? denyStatus
+          : (draft.denyStatus as unknown as number),
     denyBody: draft.denyBody.length > 0 ? draft.denyBody : null,
     denyRedirectUrl: draft.denyRedirectUrl.trim() || null,
+    denyAbort: draft.denyAbort,
     failClosed: draft.failClosed,
     skipAuthForAllowed: draft.skipAuthForAllowed,
     members: {

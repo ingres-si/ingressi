@@ -28,6 +28,7 @@ function list(rules: CompiledAccessListRule[], overrides: Partial<CompiledAccess
     denyStatus: 403,
     denyBody: null,
     denyRedirectUrl: null,
+    denyAbort: false,
     failClosed: false,
     ...overrides,
   };
@@ -166,6 +167,31 @@ describe('buildAccessListRoutes', () => {
     const handler = (routes[1].handle as Record<string, unknown>[])[0];
     expect(handler.redirect_url).toBe('https://example.com/not-available');
     expect(handler).not.toHaveProperty('response_status');
+  });
+
+  it('aborts connections when denyAbort is true, taking precedence over redirect and status/body (#386)', () => {
+    const routes = buildAccessListRoutes(
+      list([denyIp('198.51.100.19'), denyCountry('KP')], {
+        denyAbort: true,
+        denyRedirectUrl: 'https://example.com/not-available',
+        denyStatus: 451,
+        denyBody: 'Gone',
+      }),
+      NO_PROXIES
+    );
+    expect(routes[0].handle).toEqual([
+      { handler: 'log_append', key: 'access_list', value: '7' },
+      { handler: 'static_response', abort: true },
+    ]);
+    expect(routes[1].handle).toEqual([
+      {
+        handler: 'blocker',
+        geoip_db: GEOIP_COUNTRY_DB,
+        asn_db: GEOIP_ASN_DB,
+        block_countries: ['KP'],
+        abort: true,
+      },
+    ]);
   });
 
   it('blocks unknown clients first when fail closed is on behind trusted proxies', () => {

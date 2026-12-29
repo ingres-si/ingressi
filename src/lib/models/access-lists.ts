@@ -63,6 +63,7 @@ export type AccessList = {
   denyStatus: number;
   denyBody: string | null;
   denyRedirectUrl: string | null;
+  denyAbort: boolean;
   failClosed: boolean;
   skipAuthForAllowed: boolean;
   /** "blocked_sources" for the global Blocked sources list; null for lists users create. */
@@ -81,6 +82,7 @@ export type AccessListInput = {
   denyStatus?: number;
   denyBody?: string | null;
   denyRedirectUrl?: string | null;
+  denyAbort?: boolean;
   failClosed?: boolean;
   skipAuthForAllowed?: boolean;
 };
@@ -94,6 +96,7 @@ export type AccessListUpdate = {
   denyStatus?: number;
   denyBody?: string | null;
   denyRedirectUrl?: string | null;
+  denyAbort?: boolean;
   failClosed?: boolean;
   skipAuthForAllowed?: boolean;
 };
@@ -184,6 +187,7 @@ function toAccessList(row: AccessListRow, entries: AccessListEntryRow[], rules: 
     denyStatus: row.denyStatus ?? DEFAULT_DENY_STATUS,
     denyBody: row.denyBody ?? null,
     denyRedirectUrl: row.denyRedirectUrl ?? null,
+    denyAbort: Boolean(row.denyAbort),
     failClosed: Boolean(row.failClosed),
     skipAuthForAllowed: Boolean(row.skipAuthForAllowed),
     system: isSystemList(row) ? BLOCKED_SOURCES_KEY : null,
@@ -441,6 +445,7 @@ export async function createAccessList(input: AccessListInput, actorUserId: numb
         denyStatus: settings.denyStatus ?? DEFAULT_DENY_STATUS,
         denyBody: settings.denyBody ?? null,
         denyRedirectUrl: settings.denyRedirectUrl ?? null,
+        denyAbort: settings.denyAbort ?? false,
         failClosed: settings.failClosed ?? false,
         skipAuthForAllowed: settings.skipAuthForAllowed ?? false,
         createdAt: now,
@@ -928,6 +933,7 @@ export function blockedSourcesPlaceholder(): BlockedSourcesPlaceholder {
     denyStatus: DEFAULT_DENY_STATUS,
     denyBody: null,
     denyRedirectUrl: null,
+    denyAbort: false,
     failClosed: false,
     skipAuthForAllowed: false,
     system: BLOCKED_SOURCES_KEY,

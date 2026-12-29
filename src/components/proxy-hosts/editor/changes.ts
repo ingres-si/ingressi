@@ -137,8 +137,12 @@ function geoLines(form: HostForm): string[] {
     ...list("Allow addresses", g.allowIps),
     ...list("Trusted proxies", g.trustedProxies),
     ...(g.failClosed ? ["Blocks requests whose address is unknown"] : []),
-    g.redirectUrl.trim() ? `Blocked clients are redirected to ${g.redirectUrl.trim()}` : `Blocked clients get ${g.responseStatus} "${g.responseBody}"`,
-    ...g.headers.filter((row) => row.name.trim()).map((row) => `Response header ${row.name.trim()}: ${row.value.trim()}`),
+    ...(g.abort
+      ? ["Blocked requests are aborted"]
+      : [
+          g.redirectUrl.trim() ? `Blocked clients are redirected to ${g.redirectUrl.trim()}` : `Blocked clients get ${g.responseStatus} "${g.responseBody}"`,
+          ...g.headers.filter((row) => row.name.trim()).map((row) => `Response header ${row.name.trim()}: ${row.value.trim()}`),
+        ]),
   ];
 }
 
@@ -303,6 +307,16 @@ export function changeGroups(mode: "create" | "edit"): ChangeGroup[] {
       value: (f) => f.skipHttpsHostnameValidation,
       lines: (f) => [onOff(f.skipHttpsHostnameValidation)],
       restore: keys("skipHttpsHostnameValidation"),
+    },
+    {
+      id: "compression",
+      section: "routing",
+      label: "Response compression",
+      focus: "f-compression",
+      kind: "value",
+      value: (f) => f.compression,
+      lines: (f) => [onOff(f.compression)],
+      restore: keys("compression"),
     },
     {
       id: "locationRules",

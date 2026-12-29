@@ -28,6 +28,7 @@ const list = {
   denyStatus: 403,
   denyBody: null,
   denyRedirectUrl: null,
+  denyAbort: false,
   failClosed: false,
   skipAuthForAllowed: false,
   entries: [{ id: 5, username: 'alice', createdAt: '2026-02-04T10:00:00.000Z' }],
@@ -39,6 +40,7 @@ describe('access list draft', () => {
     expect(isDraftDirty(draftFromList(list), saved)).toBe(false);
     expect(isDraftDirty({ ...saved, name: 'Office' }, saved)).toBe(true);
     expect(isDraftDirty({ ...saved, rules: moveRule(saved.rules, 0, 1) }, saved)).toBe(true);
+    expect(isDraftDirty({ ...saved, denyAbort: true }, saved)).toBe(true);
     expect(isDraftDirty({ ...saved, failClosed: true }, saved)).toBe(true);
     expect(isDraftDirty({ ...saved, members: saved.members.map((member) => ({ ...member, removed: true })) }, saved)).toBe(true);
     // Retyping the same values is not a change.
@@ -78,9 +80,20 @@ describe('access list draft', () => {
       denyStatus: 451,
       denyBody: null,
       denyRedirectUrl: null,
+      denyAbort: false,
       failClosed: false,
       skipAuthForAllowed: false,
       members: { add: [{ username: 'bob', password: 'Bob-Passw0rd!' }], remove: [], passwords: [{ id: 5, password: 'New-Passw0rd!' }] },
+    });
+  });
+
+  it('falls back to default denyStatus when denyAbort is true and denyStatus is blank (#386)', () => {
+    const draft = draftFromList(list);
+    draft.denyAbort = true;
+    draft.denyStatus = '';
+    expect(draftToSave(draft, { system: false })).toMatchObject({
+      denyAbort: true,
+      denyStatus: 403,
     });
   });
 

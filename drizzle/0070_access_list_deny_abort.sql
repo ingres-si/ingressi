@@ -1,0 +1,1 @@
+ALTER TABLE `access_lists` ADD `denyAbort` integer DEFAULT false NOT NULL;

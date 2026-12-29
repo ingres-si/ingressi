@@ -208,6 +208,7 @@ export type GeoForm = {
   allowIps: string[];
   trustedProxies: string[];
   failClosed: boolean;
+  abort: boolean;
   responseStatus: string;
   responseBody: string;
   redirectUrl: string;
@@ -280,6 +281,7 @@ export type HostForm = {
   lb: LbForm;
   preserveHostHeader: boolean;
   skipHttpsHostnameValidation: boolean;
+  compression: boolean;
   locationRules: LocationRuleRow[];
   waf: WafForm;
   wafDirectives: string;
@@ -564,6 +566,7 @@ export function geoToForm(settings: GeoBlockSettings | null | undefined, mode: "
     allowIps: [...(settings?.allow_ips ?? [])],
     trustedProxies: [...(settings?.trusted_proxies ?? [])],
     failClosed: Boolean(settings?.fail_closed),
+    abort: Boolean(settings?.abort),
     responseStatus: String(settings?.response_status ?? 403),
     responseBody: settings?.response_body ?? "Forbidden",
     redirectUrl: settings?.redirect_url ?? "",
@@ -608,6 +611,7 @@ export function geoToSettings(geo: GeoForm): GeoBlockSettings {
     allow_ips: geo.allowIps,
     trusted_proxies: geo.trustedProxies,
     fail_closed: geo.failClosed,
+    abort: geo.abort,
     response_status: status !== null && status >= 100 && status <= 599 ? status : 403,
     response_body: geo.responseBody.trim() || "Forbidden",
     response_headers: headers,
@@ -681,6 +685,7 @@ export function hostToForm(host: ProxyHost, context: FormContext = {}): HostForm
     lb: lbToForm(host.loadBalancer),
     preserveHostHeader: host.preserveHostHeader,
     skipHttpsHostnameValidation: host.skipHttpsHostnameValidation,
+    compression: host.compression,
     locationRules: host.locationRules.map((rule) => ({
       key: rowKey("loc"),
       path: rule.path,
@@ -772,6 +777,7 @@ export function newHostForm(
     lb: emptyLb(),
     preserveHostHeader: true,
     skipHttpsHostnameValidation: false,
+    compression: false,
     locationRules: [],
     waf: wafForm(null, context.globalCrs),
     wafDirectives: "",
@@ -1027,6 +1033,7 @@ export function formToInput(form: HostForm, saved: HostForm, base: ProxyHost | n
     loadBalancer: form.lb.enabled || base?.loadBalancer ? lbToInput(form.lb) : base ? null : undefined,
     preserveHostHeader: form.preserveHostHeader,
     skipHttpsHostnameValidation: form.skipHttpsHostnameValidation,
+    compression: form.compression,
     locationRules,
     waf: wafInput(form, saved, base?.waf, creating),
     rateLimit: rateLimitInput(form, base),

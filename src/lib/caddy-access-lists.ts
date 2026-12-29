@@ -62,6 +62,7 @@ export type CompiledAccessList = {
   denyStatus: number;
   denyBody: string | null;
   denyRedirectUrl: string | null;
+  denyAbort: boolean;
   failClosed: boolean;
 };
 
@@ -103,17 +104,19 @@ function addGeo(geo: GeoSets, kind: AccessListRuleKind, values: readonly string[
 }
 
 function denyHandlers(list: CompiledAccessList): CaddyHandler[] {
-  const response: CaddyHandler = list.denyRedirectUrl
-    ? {
-        handler: "static_response",
-        status_code: 302,
-        headers: { Location: [escapeHostPlaceholders(list.denyRedirectUrl)] },
-      }
-    : {
-        handler: "static_response",
-        status_code: list.denyStatus || DEFAULT_DENY_STATUS,
-        body: escapeHostPlaceholders(list.denyBody ?? DEFAULT_DENY_BODY),
-      };
+  const response: CaddyHandler = list.denyAbort
+    ? { handler: "static_response", abort: true }
+    : list.denyRedirectUrl
+      ? {
+          handler: "static_response",
+          status_code: 302,
+          headers: { Location: [escapeHostPlaceholders(list.denyRedirectUrl)] },
+        }
+      : {
+          handler: "static_response",
+          status_code: list.denyStatus || DEFAULT_DENY_STATUS,
+          body: escapeHostPlaceholders(list.denyBody ?? DEFAULT_DENY_BODY),
+        };
   return [{ handler: "log_append", key: ACCESS_LIST_LOG_FIELD, value: list.logValue }, response];
 }
 
@@ -133,7 +136,9 @@ function blockerHandler(
   if (options.allow.asns.length) handler.allow_asns = [...options.allow.asns];
   if (context.trustedProxies.length > 0) handler.trusted_proxies = [...context.trustedProxies];
   if (options.failClosed) handler.fail_closed = true;
-  if (list.denyRedirectUrl) {
+  if (list.denyAbort) {
+    handler.abort = true;
+  } else if (list.denyRedirectUrl) {
     handler.redirect_url = list.denyRedirectUrl;
   } else {
     handler.response_status = list.denyStatus || DEFAULT_DENY_STATUS;

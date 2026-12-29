@@ -35,6 +35,7 @@ function host(overrides: Partial<ProxyHost> = {}): ProxyHost {
     hstsSubdomains: false,
     preserveHostHeader: true,
     skipHttpsHostnameValidation: false,
+    compression: false,
     enabled: true,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-02T00:00:00.000Z',
@@ -287,6 +288,21 @@ describe('host editor payload', () => {
     expect(input.geoblock).toMatchObject({ enabled: true, block_countries: ['RU'], response_status: 403 });
   });
 
+  it('round-trips geoblock abort, shows it in changes, and skips status/redirect checks (#386)', () => {
+    const stored = host({ geoblock: null });
+    const saved = hostToForm(stored);
+    const aborted = edited(saved, (f) => ({
+      ...f,
+      geoblock: { ...f.geoblock, enabled: true, abort: true, responseStatus: 'bad', redirectUrl: 'not-a-url' },
+    }));
+    expect(buildPayload(aborted, saved, stored, false).host.geoblock).toMatchObject({ enabled: true, abort: true });
+    const [change] = formChanges(saved, aborted, lookup, changeGroups('edit'));
+    expect(change.diff.map((line) => line.text)).toContain('Blocked requests are aborted');
+    const errors = validateForm(aborted, { nameSection: 'advanced', dnsProviderConfigured: false, canChooseTrust: true });
+    expect(errors['f-geo-status']).toBeUndefined();
+    expect(errors['f-geo-redirect']).toBeUndefined();
+  });
+
   it('reads a geo blocking mode stored without settings as merge, which is what Caddy does with it', () => {
     expect(hostToForm(host({ geoblock: null, geoblockMode: 'override' })).geoblock).toMatchObject({ enabled: false, mode: 'merge' });
     const withSettings = host({ geoblock: { enabled: false } as never, geoblockMode: 'override' });
@@ -315,6 +331,20 @@ describe('host editor payload', () => {
       { path: '/wp-admin/*', accessListId: 4 },
       { path: '/auth/*', accessListId: 7 },
     ]);
+  });
+
+  it('round-trips compression and sends only compression when toggled (#434)', () => {
+    const enabledHost = host({ compression: true });
+    const enabledSaved = hostToForm(enabledHost);
+    expect(enabledSaved.compression).toBe(true);
+    expect(formToInput(enabledSaved, enabledSaved, enabledHost).compression).toBe(true);
+
+    const disabledHost = host({ compression: false });
+    const saved = hostToForm(disabledHost);
+    expect(saved.compression).toBe(false);
+    const toggled = edited(saved, (f) => ({ ...f, compression: true }));
+    expect(formChanges(saved, toggled, lookup, changeGroups('edit')).map((change) => change.group.id)).toEqual(['compression']);
+    expect(buildPayload(toggled, saved, disabledHost, false).host).toEqual({ compression: true });
   });
 });
 
