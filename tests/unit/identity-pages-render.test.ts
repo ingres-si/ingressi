@@ -30,6 +30,7 @@ vi.mock('@/src/lib/api-auth', () => ({
 }));
 
 import UsersTab from '@/app/(dashboard)/users/UsersTab';
+import { initials } from '@/app/(dashboard)/users/user-format';
 import GroupsTab from '@/app/(dashboard)/groups/GroupsTab';
 import SignInClient from '@/app/(dashboard)/sign-in/SignInClient';
 import { GET as openapi } from '@/app/api/v1/openapi.json/route';
@@ -76,6 +77,28 @@ function usersTab(overrides: Partial<Parameters<typeof UsersTab>[0]> = {}) {
 }
 
 describe('Users tab', () => {
+  it('keeps whole code points in avatar initials', () => {
+    expect(initials('😀 Smith')).toBe('😀S');
+    expect(initials('Alice 😀')).toBe('A😀');
+    expect(initials('a😀b')).toBe('A😀');
+    expect(initials('ab😀')).toBe('AB');
+    expect(initials('name'.repeat(1000) + '😀')).toBe('NA');
+    expect(initials('😀😀😀')).toBe('😀😀');
+    expect(initials('😀')).toBe('😀');
+    expect(initials('𐐨 smith')).toBe('𐐀S');
+    expect(initials(' Ada Lovelace ')).toBe('AL');
+    expect(initials('l.bianchi@example.com')).toBe('LB');
+    expect(initials('admin')).toBe('AD');
+    expect(initials('-1234567')).toBe('12');
+    expect(initials('---')).toBe('?');
+    expect(initials('')).toBe('?');
+  });
+
+  it('renders intact initials for a user with an emoji in their name', () => {
+    const html = usersTab({ users: [user({ name: '😀 Smith' })] });
+    expect(html).toContain('>😀S</span>');
+  });
+
   it('names the administrator without a second factor and offers to change the role or disable the account', () => {
     const html = usersTab();
     expect(html).toContain('l.bianchi is an administrator without a second factor.');

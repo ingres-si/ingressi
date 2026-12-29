@@ -34,7 +34,9 @@ export function displayName(user: Pick<UserOverviewEntry, "name" | "email">): st
 
 export function initials(text: string): string {
   const words = text.replace(/[@._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  const letters = words.length >= 2 ? `${words[0][0]}${words[1][0]}` : (words[0] ?? "?").slice(0, 2);
+  const letters = words.length >= 2
+    ? `${Array.from(words[0])[0]}${Array.from(words[1])[0]}`
+    : Array.from(words[0] ?? "?").slice(0, 2).join("");
   return letters.toUpperCase();
 }
 
