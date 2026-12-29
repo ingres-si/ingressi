@@ -17,6 +17,7 @@ import {
   type TargetType,
 } from "@/ee/approvals/types";
 import { describeWindows } from "@/ee/approvals/windows";
+import { formatInitials } from "@/src/lib/initials";
 
 export type PillTone = "warning" | "success" | "destructive" | "muted" | "info";
 
@@ -69,12 +70,7 @@ export function longStatus(request: Pick<ChangeRequestView, "status" | "impact" 
 
 /** Two letters for an avatar: "j.moretti" → "JM", "Alice Admin" → "AA", "admin" → "AD". */
 export function initials(name: string): string {
-  const parts = name
-    .replace(/@.*$/, "")
-    .split(/[\s._-]+/)
-    .filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return (parts[0] ?? "?").slice(0, 2).toUpperCase();
+  return formatInitials(name, { stripEmailDomain: true });
 }
 
 function plural(count: number, one: string, many = `${one}s`): string {

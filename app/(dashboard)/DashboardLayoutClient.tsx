@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { formatAppVersion } from "@/src/lib/app-version";
+import { formatInitials } from "@/src/lib/initials";
 import {
   NAV_ACCOUNT, NAV_FOOTER, currentEntryKey, visibleEntries, visibleNavGroups,
   type NavBadge, type NavEntryKey, type VisibleNavEntry,
@@ -74,9 +75,7 @@ const BOTTOM_TABS: { key: NavEntryKey; label: string }[] = [
 ];
 
 function initials(name: string): string {
-  const parts = name.trim().split(/[\s._@-]+/).filter(Boolean);
-  const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : name.trim().slice(0, 2);
-  return letters.toUpperCase() || "U";
+  return formatInitials(name, { fallback: "U" });
 }
 
 function NavBadgeView({ badge, plain }: { badge: NavBadge; plain?: boolean }) {

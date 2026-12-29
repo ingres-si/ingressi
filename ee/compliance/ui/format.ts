@@ -4,6 +4,7 @@
  * and the client.
  */
 import type { StatusTone } from "@/components/ui/StatusDot";
+import { formatInitials } from "@/src/lib/initials";
 import type { ControlStatus } from "../control-status";
 import type { Classification, NotificationStatus } from "../incident-register";
 import type { RestoreOutcome, RestoreSource } from "../restore-tests";
@@ -118,7 +119,5 @@ export const NOTIFICATION_TONE: Record<NotificationStatus, string> = {
 
 /** Two letters for an avatar: "Alice Admin" → "AA", "j.moretti" → "JM". */
 export function initials(name: string | null | undefined): string {
-  const parts = (name ?? "").split(/[\s._@-]+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  return (parts.length === 1 ? parts[0].slice(0, 2) : `${parts[0][0]}${parts[1][0]}`).toUpperCase();
+  return formatInitials(name);
 }

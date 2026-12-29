@@ -3,6 +3,7 @@
  * factor, last sign-in and status. Pure functions, safe for the client.
  */
 import type { AccountSource, UserOverviewEntry } from "@/src/lib/users-overview";
+import { formatInitials } from "@/src/lib/initials";
 
 export type CustomRoleOption = {
   id: number;
@@ -33,9 +34,7 @@ export function displayName(user: Pick<UserOverviewEntry, "name" | "email">): st
 }
 
 export function initials(text: string): string {
-  const words = text.replace(/[@._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  const letters = words.length >= 2 ? `${words[0][0]}${words[1][0]}` : (words[0] ?? "?").slice(0, 2);
-  return letters.toUpperCase();
+  return formatInitials(text);
 }
 
 /** The role's name and a line about it. */

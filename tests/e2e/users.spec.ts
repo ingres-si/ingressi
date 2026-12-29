@@ -295,6 +295,86 @@ test.describe('Users page', () => {
     await expect(roles.getByText('Permissions', { exact: true })).toBeVisible();
     await expect(viewer.getByText('Scope:', { exact: true })).toBeHidden();
   });
+
+  test('renders intact grapheme-cluster and sanitized initials across users list, detail sheet, sidebar, and profile', async ({ page, browser }) => {
+    const origin = new URL(page.url()).origin;
+    const stamp = Date.now();
+    const password = 'EmojiPass2026!';
+    const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const bidiControl = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
+
+    const specs = [
+      { key: 'smile', email: `emoji-smile-${stamp}@test.local`, name: '😀 Smith', expected: '😀S' },
+      { key: 'zwj', email: `emoji-zwj-${stamp}@test.local`, name: '👩‍💻 Rivera', expected: '👩‍💻R' },
+      { key: 'flag', email: `emoji-flag-${stamp}@test.local`, name: '🇮🇹 Rossi', expected: '🇮🇹R' },
+      { key: 'adv', email: `emoji-adv-${stamp}@test.local`, name: '\u202Ea' + '\u0301'.repeat(500) + ' Smith', expected: 'AS' },
+    ];
+
+    const created: Array<(typeof specs)[number] & { id: number }> = [];
+
+    try {
+      for (const spec of specs) {
+        const response = await page.request.post(`${BASE}/api/v1/users`, {
+          headers: { Origin: origin },
+          data: {
+            email: spec.email,
+            name: spec.name,
+            password,
+            role: 'user',
+          },
+        });
+        expect(response.status()).toBe(201);
+        const body = await response.json();
+        created.push({ ...spec, id: body.id as number });
+      }
+
+      await page.goto('/users');
+      const search = page.getByPlaceholder('Name, e-mail, role or source');
+
+      for (const entry of created) {
+        await search.fill(entry.email);
+        const row = page.getByTestId(`user-row-${entry.id}`);
+        await expect(row).toBeVisible({ timeout: 5000 });
+        const avatarText = (await row.locator('span[aria-hidden="true"]').first().textContent()) ?? '';
+        expect(avatarText).toBe(entry.expected);
+        expect(avatarText).not.toMatch(loneSurrogate);
+        expect(avatarText).not.toMatch(bidiControl);
+      }
+
+      const zwjUser = created.find((entry) => entry.key === 'zwj')!;
+      await search.fill(zwjUser.email);
+      const zwjRow = page.getByTestId(`user-row-${zwjUser.id}`);
+      await zwjRow.getByRole('button', { name: zwjUser.name, exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      const sheetAvatarText = (await dialog.locator('span[aria-hidden="true"]').first().textContent()) ?? '';
+      expect(sheetAvatarText).toBe('👩‍💻R');
+      expect(sheetAvatarText).not.toMatch(loneSurrogate);
+      expect(sheetAvatarText).not.toMatch(bidiControl);
+
+      const { context: userContext, page: userPage } = await loginWithCredentials(browser, zwjUser.email, password);
+      try {
+        const sidebarAvatarText =
+          (await userPage.getByTestId('account-menu').locator('span[aria-hidden="true"]').first().textContent()) ?? '';
+        expect(sidebarAvatarText).toBe('👩‍💻R');
+        expect(sidebarAvatarText).not.toMatch(loneSurrogate);
+        expect(sidebarAvatarText).not.toMatch(bidiControl);
+
+        await userPage.goto(`${BASE}/profile`);
+        const profileSection = userPage.locator('section[aria-labelledby="acct-title"]');
+        await expect(profileSection).toBeVisible({ timeout: 5000 });
+        await expect(profileSection.getByText('👩‍💻R', { exact: true })).toBeVisible();
+      } finally {
+        await userContext.close();
+      }
+    } finally {
+      for (const entry of created) {
+        await page.request.delete(`${BASE}/api/v1/users/${entry.id}`, {
+          headers: { Origin: origin },
+        });
+      }
+    }
+  });
 });
 
 test.describe('Users page — unauthenticated access', () => {

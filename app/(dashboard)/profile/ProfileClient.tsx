@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/src/lib/auth-client";
+import { formatInitials } from "@/src/lib/initials";
 import { Camera, LogIn, LogOut, Trash2, Unlink } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { ApiToken } from "@/lib/models/api-tokens";
@@ -76,8 +77,7 @@ function providerLabel(provider: string): string {
 
 function initialsOf(name: string | null, email: string): string {
   const source = (name ?? "").trim() || email.split("@")[0];
-  const parts = source.split(/[\s._-]+/).filter(Boolean);
-  return (parts.length > 1 ? parts[0][0] + parts[1][0] : source.slice(0, 2)).toUpperCase();
+  return formatInitials(source);
 }
 
 interface ProfileClientProps {

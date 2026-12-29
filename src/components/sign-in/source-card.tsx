@@ -13,12 +13,12 @@ import { StatusDot } from "@/components/ui/StatusDot";
 import type { useFormat } from "@/src/components/preferences/PreferencesProvider";
 import type { SourceSignIn, SourceUsers } from "@/src/lib/sign-in-overview";
 import { cn } from "@/lib/utils";
+import { formatInitials } from "@/src/lib/initials";
 
 export type Formatters = ReturnType<typeof useFormat>;
 
 export function initials(text: string): string {
-  const words = text.replace(/[@._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  return (words.length >= 2 ? `${words[0][0]}${words[1][0]}` : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+  return formatInitials(text);
 }
 
 export function plural(count: number, one: string, many = `${one}s`): string {

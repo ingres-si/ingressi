@@ -8,6 +8,7 @@ import type { SnapshotReason } from "@/ee/config-history/reasons";
 import type { CompareField, CompareGroup, RollbackPreview, VersionActor, VersionView } from "@/ee/config-history/versions";
 import type { DiffField } from "@/components/ui/DiffView";
 import { parseRowId } from "@/src/lib/row-ids";
+import { formatInitials } from "@/src/lib/initials";
 
 /** Short pill on the timeline; automatic versions show none. */
 export const REASON_SHORT: Record<SnapshotReason, string | null> = {
@@ -38,10 +39,7 @@ export function versionDot(version: Pick<VersionView, "live" | "reason">, select
 /** "AD" for admin, "JM" for j.moretti, "AB" for Alice Brown. */
 export function initials(name: string | null | undefined): string {
   if (!name) return "SY";
-  const local = name.split("@")[0].trim();
-  const parts = local.split(/[\s._-]+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return (parts[0] ?? local).slice(0, 2).toUpperCase() || "?";
+  return formatInitials(name, { stripEmailDomain: true });
 }
 
 function actorName(actor: VersionActor): string {

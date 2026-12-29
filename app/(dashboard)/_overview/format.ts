@@ -4,6 +4,8 @@
  * the server's "now", so server and browser render the same text.
  */
 
+import { formatInitials } from "@/src/lib/initials";
+
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
 function zoned(timeZone: string, options: Intl.DateTimeFormatOptions, name: string): Intl.DateTimeFormat {
@@ -96,9 +98,7 @@ export function lowerFirst(text: string): string {
 
 /** "LB" for l.bianchi, "AD" for admin. */
 export function initials(name: string): string {
-  const parts = name.trim().split(/[\s._@-]+/).filter(Boolean);
-  const letters = parts.length > 1 ? parts[0][0] + parts[1][0] : name.trim().slice(0, 2);
-  return letters.toUpperCase() || "?";
+  return formatInitials(name);
 }
 
 /** The period the KPI changes compare with: "vs previous 24 hours". */

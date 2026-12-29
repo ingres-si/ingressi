@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { formatAppVersion } from "@/src/lib/app-version";
 import { BRAND_NAME } from "@/src/lib/brand";
+import { formatInitials } from "@/src/lib/initials";
 import { describeMfaError, mfaApi, signInChallengeEnded } from "@/src/components/mfa/mfa-api";
 import { describePasskeyError, passkeysSupported, signInWithPasskey } from "@/src/components/passkeys/passkey-api";
 import { useBranding } from "@/ee/white-label/ui/BrandingProvider";
@@ -72,8 +73,7 @@ interface LoginClientProps {
 }
 
 function initialsOf(name: string): string {
-  const parts = name.split(/[\s._@-]+/).filter(Boolean);
-  return (parts.length > 1 ? parts[0][0] + parts[1][0] : name.slice(0, 2)).toUpperCase();
+  return formatInitials(name, { fallback: "" });
 }
 
 function Spinner() {

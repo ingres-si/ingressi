@@ -11,6 +11,7 @@ import { SearchField } from "@/components/ui/SearchField";
 import { StatusDot, type StatusTone } from "@/components/ui/StatusDot";
 import { useFormat } from "@/src/components/preferences/PreferencesProvider";
 import { cn } from "@/lib/utils";
+import { formatInitials } from "@/src/lib/initials";
 import { paginate } from "@/src/lib/pagination";
 import type { CampaignEvidence, ItemEvidence, SubjectEvidence } from "../evidence";
 import { ITEM_KIND_LABELS, type Decision, type ItemKind, type ItemOutcome, type ReviewItemView } from "../types";
@@ -49,8 +50,7 @@ function who(item: Pick<ReviewItemView, "subjectName" | "subjectEmail">): string
 }
 
 function initials(text: string): string {
-  const words = text.replace(/[@._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  return (words.length >= 2 ? `${words[0][0]}${words[1][0]}` : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+  return formatInitials(text);
 }
 
 function revokedText(item: ReviewItemView): string {

@@ -30,6 +30,7 @@ vi.mock('@/src/lib/api-auth', () => ({
 }));
 
 import UsersTab from '@/app/(dashboard)/users/UsersTab';
+import { initials } from '@/app/(dashboard)/users/user-format';
 import GroupsTab from '@/app/(dashboard)/groups/GroupsTab';
 import SignInClient from '@/app/(dashboard)/sign-in/SignInClient';
 import { GET as openapi } from '@/app/api/v1/openapi.json/route';
@@ -76,6 +77,25 @@ function usersTab(overrides: Partial<Parameters<typeof UsersTab>[0]> = {}) {
 }
 
 describe('Users tab', () => {
+  it('keeps whole grapheme clusters and strips unsafe chars in avatar initials', () => {
+    expect(initials('😀 Smith')).toBe('😀S');
+    expect(initials('👩‍💻 Smith')).toBe('👩‍💻S');
+    expect(initials('🇮🇹 Smith')).toBe('🇮🇹S');
+    expect(initials('𐐨 smith')).toBe('𐐀S');
+    expect(initials('\u202Eadmin')).toBe('AD');
+  });
+
+  it('renders intact initials for users with emoji sequences in their names', () => {
+    const html = usersTab({
+      users: [
+        user({ id: 20, name: '😀 Smith', email: 'smile@example.com' }),
+        user({ id: 21, name: '👩‍💻 Rivera', email: 'dev@example.com' }),
+      ],
+    });
+    expect(html).toContain('>😀S</span>');
+    expect(html).toContain('>👩‍💻R</span>');
+  });
+
   it('names the administrator without a second factor and offers to change the role or disable the account', () => {
     const html = usersTab();
     expect(html).toContain('l.bianchi is an administrator without a second factor.');
