@@ -436,7 +436,7 @@ describe('CSV', () => {
 
 describe('REST API', () => {
   it('generates a report and answers 201 with the report', async () => {
-    const response = await reportsRoute.POST(req('POST', '/api/v1/compliance/reports', { type: 'change_log', from: '2026-01-01T00:00:00Z' }));
+    const response = await reportsRoute.POST(req('POST', '/api/v1/compliance/reports', { type: 'change_log', from: '2026-09-01T00:00:00Z', to: '2026-09-30T12:00:00Z' }));
     expect(response.status).toBe(201);
     const body: StoredReportDetail = await response.json();
     expect(response.headers.get('location')).toBe(`/api/v1/compliance/reports/${body.id}`);

@@ -2,6 +2,17 @@
 
 Pull the new images and recreate the containers with `docker compose pull && docker compose up -d`. (`docker compose restart` does not re-read `.env`.)
 
+## Upgrading to v2.17.0
+
+- **Bundled official OWASP CRS rule-exclusion plugins (#149).** Proxy hosts with the OWASP Core Rule Set enabled can select from 6 bundled official Apache-2.0 CRS rule-exclusion plugins (`nextcloud`, `wordpress`, `drupal`, `phpmyadmin`, `dokuwiki`, `phpbb`) via a searchable multi-select combobox under **Security → Web application firewall → Advanced → CRS app plugins** (REST: `waf.crs_plugins`). Changing CRS plugins requires the `waf:write` permission; arbitrary plugin folders and custom `.conf` uploads are intentionally not supported. The plugins are baked read-only into `ingressi-caddy` at `/etc/caddy/crs-plugins`, so update `ingressi-caddy` alongside `ingressi-web` when using them.
+- **Per-host response compression (#434).** Proxy hosts have a **Response compression** toggle (zstd and gzip) in the host editor, REST API (`compression`), and MCP tools.
+- **Abort action for access lists, blocked sources, and geo blocking (#386).** Access lists (`denyAbort`), Blocked sources, and Geo blocking can drop denied connections with Caddy's `abort` handler instead of returning HTTP 403.
+- **WAF, OpenTelemetry-Go, and dependency updates.**
+  - `ingressi-caddy` upgrades Coraza to `v3.9.0` (18 advisories), `coraza-caddy` to `v2.7.1`, OWASP CRS to `v4.32.0`, and OpenTelemetry-Go OTLP exporters to `v1.48.0` / `v0.24.0` (`CVE-2026-162186`, `CVE-2026-162188`, `CVE-2026-162195`, pinned in `build.sh` as well as `go.mod`).
+  - Litestream `0.5.22`, production and development Bun dependency updates, and removal of 11 unused dependencies.
+- **Avatar initials.** Avatar initials now handle multi-codepoint graphemes safely.
+- Database migration `0070` adds `denyAbort` to `access_lists` on SQLite and PostgreSQL; it runs on start.
+
 ## Upgrading to v2.16.0
 
 - **MCP forward-auth access and group management.** Added MCP tools to inspect and assign per-host forward-auth users and groups (`get_proxy_host_access`, `set_proxy_host_access`) and to manage forward-auth groups (`create_group`, `add_group_member`, `remove_group_member`). See [mcp.md](mcp.md).
