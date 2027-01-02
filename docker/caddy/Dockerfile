@@ -49,6 +49,8 @@ RUN (getent group ${PGID} && groupdel $(getent group ${PGID} | cut -d: -f1) || t
     chmod 0777 /acme-ca
 
 COPY --chown=caddy:caddy docker/caddy/Caddyfile /etc/caddy/Caddyfile
+COPY --chown=root:root docker/caddy/crs-plugins /etc/caddy/crs-plugins
+RUN rm -f /etc/caddy/crs-plugins/README.md && chmod -R a-w /etc/caddy/crs-plugins
 COPY --chmod=0755 docker/caddy/entrypoint.sh /usr/local/bin/caddy-entrypoint.sh
 
 EXPOSE 80 443 2019

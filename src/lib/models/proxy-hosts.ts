@@ -20,6 +20,7 @@ import { validateProxyHostCaddyScalars } from "../caddy-input-validation";
 import { normalizeBypassSources, readBypassSources } from "../sign-in-bypass";
 import { brandName } from "@/ee/white-label/store";
 import { bodyLimitRangeMessage, customDirectivesError, isValidBodyLimit, wafDirectiveSource } from "../caddy-waf";
+import { normalizeCrsPlugins, validateCrsPlugins, type WafCrsPluginId } from "../waf-crs-plugins";
 import { normalizeTags, parseStoredTags, serializeTags } from "../host-tags";
 import { tagsMatchAny } from "../host-tag-filter";
 import { assertProxyHostAuthCompatible, forgetDeletedProxyHost } from "@/ee/monetization/host-guard";
@@ -227,6 +228,8 @@ export type WafHostConfig = {
   request_body_limit?: number;
   request_body_in_memory_limit?: number;
   request_body_limit_action?: 'Reject' | 'ProcessPartial';
+  // Bundled official OWASP CRS rule-exclusion plugins (requires load_owasp_crs).
+  crs_plugins?: WafCrsPluginId[];
 };
 
 // Load Balancer Types
@@ -455,6 +458,10 @@ function validateWafMeta(waf: WafHostConfig, previous: WafHostConfig | undefined
   }
   // A merge-mode host's directives follow the global ones in the same handler,
   // so they are checked after them (a reused global rule id is dropped).
+  const pluginError = validateCrsPlugins(waf.crs_plugins);
+  if (pluginError) {
+    throw new ApiValidationError(pluginError);
+  }
   const directiveError = customDirectivesError(
     waf.custom_directives,
     { crsLoaded: hostCrsLoaded(waf), precedingDirectives: wafDirectiveSource(globalWaf, waf, "").globalDirectives },
@@ -468,6 +475,13 @@ function validateWafMeta(waf: WafHostConfig, previous: WafHostConfig | undefined
   );
   if (directiveError) {
     throw new ApiValidationError(directiveError);
+  }
+  if (waf.crs_plugins !== undefined) {
+    const normalizedPlugins = normalizeCrsPlugins(waf.crs_plugins);
+    const next = { ...waf };
+    if (normalizedPlugins.length > 0) next.crs_plugins = normalizedPlugins;
+    else delete next.crs_plugins;
+    return next;
   }
   return waf;
 }

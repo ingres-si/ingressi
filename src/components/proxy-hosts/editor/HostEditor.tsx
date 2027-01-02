@@ -570,7 +570,14 @@ export function HostEditor({ data: pageData, workspace }: { data: HostEditorData
           <Banner tone="info" title={`A copy of ${data.template.name}.`}>
             Change the domains before creating it: two hosts cannot serve the same name.
             {!data.isAdmin && (data.template.customPreHandlersJson || data.template.customReverseProxyJson) ? " Custom Caddy JSON was not copied: only administrators set it." : ""}
-            {!data.canWriteWaf && data.template.waf?.custom_directives?.trim() ? " Custom WAF directives were not copied: they need the waf:write permission." : ""}
+            {!data.canWriteWaf && (() => {
+              const skippedDirectives = Boolean(data.template.waf?.custom_directives?.trim());
+              const skippedPlugins = Boolean(data.template.waf?.crs_plugins?.length);
+              if (skippedDirectives && skippedPlugins) return " Custom WAF directives and CRS plugins were not copied: they need the waf:write permission.";
+              if (skippedDirectives) return " Custom WAF directives were not copied: they need the waf:write permission.";
+              if (skippedPlugins) return " CRS plugins were not copied: they need the waf:write permission.";
+              return "";
+            })()}
             {!data.canChooseTrust && data.template.mtls?.enabled ? " Client certificate settings were not copied: your role cannot choose them." : ""}
           </Banner>
         )}

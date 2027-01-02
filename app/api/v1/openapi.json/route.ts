@@ -4,6 +4,7 @@ import { APP_VERSION } from "@/src/lib/app-version";
 import { BRAND_NAME } from "@/src/lib/brand";
 import { PERMISSIONS } from "@/src/lib/permissions";
 import { MAX_TAG_LENGTH, MAX_TAGS_PER_HOST } from "@/src/lib/host-tags";
+import { WAF_CRS_PLUGIN_IDS } from "@/src/lib/waf-crs-plugins";
 import { ACME_KEY_TYPES } from "@/src/lib/acme-key-types";
 import { MONETIZATION_OPENAPI_PATHS, MONETIZATION_OPENAPI_SCHEMAS, MONETIZATION_OPENAPI_TAG } from "@/ee/monetization/openapi";
 import { WHITE_LABEL_OPENAPI_PATHS, WHITE_LABEL_OPENAPI_SCHEMAS, WHITE_LABEL_OPENAPI_TAG } from "@/ee/white-label/openapi";
@@ -3646,6 +3647,11 @@ const spec = {
           request_body_limit: { type: "integer", minimum: 1024, maximum: 1073741824, description: "SecRequestBodyLimit in bytes. Coraza rejects values above 1 GiB. Unset inherits Coraza's default (12.5 MiB when the OWASP CRS is loaded, else 128 MiB)" },
           request_body_in_memory_limit: { type: "integer", minimum: 1024, maximum: 1073741824, description: "SecRequestBodyInMemoryLimit in bytes; must not exceed request_body_limit" },
           request_body_limit_action: { type: "string", enum: ["Reject", "ProcessPartial"], description: "SecRequestBodyLimitAction — reject oversized bodies or inspect the buffered part and forward the rest" },
+          crs_plugins: {
+            type: "array",
+            items: { type: "string", enum: [...WAF_CRS_PLUGIN_IDS] },
+            description: "Bundled official OWASP CRS rule-exclusion plugins to load for this host (requires load_owasp_crs)",
+          },
         },
       },
       RateLimitRule: {

@@ -5,6 +5,7 @@
  */
 import { diffLines, type DiffLine } from "@/components/ui/diff";
 import { RATE_LIMIT_KEY_LABELS } from "@/lib/rate-limit-rules";
+import { crsPluginLabel } from "@/lib/waf-crs-plugins";
 import { addressList, canonical, effectiveGrants, headersFormCount, headersFormToInput, LB_POLICIES, serializeUpstreams, splitList, type HeadersForm, type HostForm, type LbForm } from "./model";
 
 function headerChangeLines(headers: HeadersForm): string[] {
@@ -221,6 +222,7 @@ function wafLines(form: HostForm, lookup: ChangeLookup): string[] {
     `Mode: ${mode}`,
     `Rules: ${w.rules === "override" ? "Override global" : "Merge with global"}`,
     `OWASP Core Rule Set: ${w.loadCrs ? "loaded" : "not loaded"}`,
+    ...(w.crsPlugins.length > 0 ? [`CRS plugins: ${w.crsPlugins.map(crsPluginLabel).join(", ")}`] : []),
     `Max request body: ${w.bodyLimit ? `${w.bodyLimit} MiB` : "global default"}`,
     `Buffered in memory: ${w.bodyMemory ? `${w.bodyMemory} MiB` : "global default"}`,
     `Larger bodies: ${BODY_ACTION_LABELS[w.bodyAction]}`,

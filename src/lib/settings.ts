@@ -18,6 +18,7 @@ import {
 import type { RateLimitSettings } from "./rate-limit-rules";
 import type { AcmeKeyType } from "./acme-key-types";
 import { storedWafTuning, type WafTuningSettings } from "./waf-tuning";
+import type { WafCrsPluginId } from "./waf-crs-plugins";
 import { replaceWholeScopeExclusions, syncWafExclusionMirror } from "./models/waf-exclusion-mirror";
 
 export type { DefaultResponseSettings } from "./caddy-default-response";
@@ -459,6 +460,8 @@ export type WafSettings = WafTuningSettings & {
   // ProcessPartial inspects the leading bytes and forwards the rest instead of
   // rejecting oversized uploads outright.
   request_body_limit_action?: 'Reject' | 'ProcessPartial';
+  // Effective bundled OWASP CRS rule-exclusion plugins (set per proxy host).
+  crs_plugins?: WafCrsPluginId[];
 };
 
 export async function getWafSettings(): Promise<WafSettings | null> {

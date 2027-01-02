@@ -6,6 +6,7 @@ import { type WafSettings } from "./settings";
 import { type WafHostConfig } from "./models/proxy-hosts";
 import { crsTuningDirectives, resolveWafTuning, WAF_TUNING_KEYS, type WafTuningSettings } from "./waf-tuning";
 import { buildExclusionDirectives, type WafExclusionRule } from "./waf-exclusions";
+import { crsPluginDirectives, normalizeCrsPlugins } from "./waf-crs-plugins";
 
 // ---------------------------------------------------------------------------
 // Request body limits
@@ -794,6 +795,7 @@ function resolveWaf(
   // Override mode: use host config entirely
   if (host && host.waf_mode === "override") {
     if (!hostEnabled) return null;
+    const crsPlugins = normalizeCrsPlugins(host.crs_plugins);
     return {
       waf: {
         enabled: true,
@@ -804,6 +806,7 @@ function resolveWaf(
         request_body_limit: host.request_body_limit,
         request_body_in_memory_limit: host.request_body_in_memory_limit,
         request_body_limit_action: host.request_body_limit_action,
+        ...(crsPlugins.length > 0 ? { crs_plugins: crsPlugins } : {}),
       },
       globalDirectives: null,
     };
@@ -813,6 +816,10 @@ function resolveWaf(
   // host.enabled === false is an explicit opt-out — respect it even when global is on.
   if (host && global) {
     if (host.enabled === false) return null;
+    const crsPlugins = normalizeCrsPlugins([
+      ...normalizeCrsPlugins(global.crs_plugins),
+      ...normalizeCrsPlugins(host.crs_plugins),
+    ]);
     return {
       waf: {
         // CRS tuning is global only; a merging host takes it as it is.
@@ -832,12 +839,14 @@ function resolveWaf(
           host.request_body_in_memory_limit ?? global.request_body_in_memory_limit,
         request_body_limit_action:
           host.request_body_limit_action ?? global.request_body_limit_action,
+        ...(crsPlugins.length > 0 ? { crs_plugins: crsPlugins } : {}),
       },
       globalDirectives: global.custom_directives || null,
     };
   }
 
   if (host?.enabled) {
+    const crsPlugins = normalizeCrsPlugins(host.crs_plugins);
     return {
       waf: {
         enabled: true,
@@ -848,6 +857,7 @@ function resolveWaf(
         request_body_limit: host.request_body_limit,
         request_body_in_memory_limit: host.request_body_in_memory_limit,
         request_body_limit_action: host.request_body_limit_action,
+        ...(crsPlugins.length > 0 ? { crs_plugins: crsPlugins } : {}),
       },
       globalDirectives: null,
     };
@@ -1025,6 +1035,7 @@ export function buildWafHandler(
   const engineMode = waf.mode === 'Off' || waf.mode === 'DetectionOnly' ? waf.mode : 'On';
 
   if (waf.load_owasp_crs) {
+    const pluginDirectives = crsPluginDirectives(normalizeCrsPlugins(waf.crs_plugins));
     // @-prefixed paths resolve from the embedded coraza-coreruleset filesystem,
     // which is only mounted when load_owasp_crs is true.
     parts.push(
@@ -1034,11 +1045,16 @@ export function buildWafHandler(
       RAW_BODY_RULE,
       // The tuning SecActions set tx variables the CRS only defaults when unset.
       ...tuning.beforeRules,
+      // Bundled official OWASP CRS rule-exclusion plugins (config + before).
+      ...pluginDirectives.config,
+      ...pluginDirectives.before,
       // Runtime exclusions run in phase 1 ahead of every rule they exclude.
       ...exclusionDirectives.rules,
       // Custom phase 1 allow rules (e.g. trusted LAN ranges) must precede the CRS.
       ...earlyAllowRules,
       'Include @owasp_crs/*.conf',
+      // Bundled plugin rules that modify already-loaded CRS rules (e.g. phpMyAdmin).
+      ...pluginDirectives.after,
       // Before any SecRuleRemoveById: updating a removed rule fails the config.
       ...tuning.afterRules,
     );

@@ -346,6 +346,25 @@ describe('host editor payload', () => {
     expect(formChanges(saved, toggled, lookup, changeGroups('edit')).map((change) => change.group.id)).toEqual(['compression']);
     expect(buildPayload(toggled, saved, disabledHost, false).host).toEqual({ compression: true });
   });
+
+  it('round-trips waf.crs_plugins without dirtying untouched hosts (#149)', () => {
+    const stored = host({ waf: { enabled: true, mode: 'On', waf_mode: 'merge', load_owasp_crs: true, crs_plugins: ['nextcloud'] } });
+    const saved = hostToForm(stored);
+    expect(saved.waf.crsPlugins).toEqual(['nextcloud']);
+    expect(formChanges(saved, saved, lookup, changeGroups('edit'))).toEqual([]);
+    expect(payloadIsEmpty(buildPayload(saved, saved, stored, false))).toBe(true);
+
+    const updated = edited(saved, (f) => ({ ...f, waf: { ...f.waf, crsPlugins: ['nextcloud', 'wordpress'] } }));
+    const [change] = formChanges(saved, updated, lookup, changeGroups('edit'));
+    expect(change.diff.map((line) => line.text)).toContain('CRS plugins: Nextcloud, WordPress');
+    expect(buildPayload(updated, saved, stored, false).host.waf).toMatchObject({ crs_plugins: ['nextcloud', 'wordpress'] });
+
+    const cleared = edited(saved, (f) => ({ ...f, waf: { ...f.waf, crsPlugins: [] } }));
+    expect(buildPayload(cleared, saved, stored, false).host.waf?.crs_plugins).toBeUndefined();
+
+    expect(copyHostForm(stored, { canSetCustomJson: false, canChooseTrust: false, canSetWafDirectives: false }).waf.crsPlugins).toEqual([]);
+    expect(copyHostForm(stored, { canSetCustomJson: false, canChooseTrust: false, canSetWafDirectives: true }).waf.crsPlugins).toEqual(['nextcloud']);
+  });
 });
 
 describe('host editor change list', () => {

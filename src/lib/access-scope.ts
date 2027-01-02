@@ -44,6 +44,7 @@ import {
   parseUpstreamTarget,
 } from "./caddy-utils";
 import { hasSecretReferences } from "./config-variables-resolve";
+import { isWafCrsPluginId, normalizeCrsPlugins } from "./waf-crs-plugins";
 import { getProxyHost, type MtlsConfig, type ProxyHost, type ProxyHostInput, type WafHostConfig } from "./models/proxy-hosts";
 import { getL4ProxyHost, type L4ProxyHost, type L4ProxyHostInput } from "./models/l4-proxy-hosts";
 
@@ -336,6 +337,17 @@ function wafDirectives(waf: WafHostConfig | null | undefined): string {
   return typeof directives === "string" ? directives.replace(/\r\n/g, "\n").trim() : directives === undefined || directives === null ? "" : "\u0000";
 }
 
+/** Whether a write changes (or submits malformed/unknown values for) the host's CRS plugins. */
+function wafCrsPluginsChanged(
+  next: WafHostConfig | null | undefined,
+  previous: WafHostConfig | null | undefined
+): boolean {
+  const nextRaw: unknown = next?.crs_plugins;
+  if (nextRaw !== undefined && nextRaw !== null && !Array.isArray(nextRaw)) return true;
+  if (Array.isArray(nextRaw) && nextRaw.some((item) => !isWafCrsPluginId(item))) return true;
+  return !sameStringList(normalizeCrsPlugins(nextRaw), normalizeCrsPlugins(previous?.crs_plugins));
+}
+
 function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((value, index) => value === b[index]);
@@ -390,7 +402,7 @@ function hostUsesSecrets(host: ProxyHost | null): boolean {
  * Checks a proxy host write by a non-administrator: no raw Caddy JSON, no
  * secret references in headers, no upstream on the admin API port, no new
  * destination for a host that carries custom Caddy JSON or secret headers
- * (addsDestination), WAF rule text only with waf:write, and only references
+ * (addsDestination), WAF rule text and CRS plugins only with waf:write, and only references
  * the caller can read (or that the host already has). `existing` is null
  * when creating.
  */
@@ -430,6 +442,13 @@ export async function assertProxyHostWriteAllowed(
     !can(access, "waf:write")
   ) {
     throw new ScopeError("Changing a proxy host's custom WAF directives needs the waf:write permission");
+  }
+  if (
+    input.waf !== undefined &&
+    wafCrsPluginsChanged(input.waf, existing?.waf) &&
+    !can(access, "waf:write")
+  ) {
+    throw new ScopeError("Changing a proxy host's CRS plugins needs the waf:write permission");
   }
 
   const certificateId = input.certificateId;

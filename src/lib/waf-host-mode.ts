@@ -8,6 +8,7 @@
  */
 import type { WafHostConfig } from "./models/proxy-hosts";
 import type { WafSettings } from "./settings";
+import { crsPluginLabel, normalizeCrsPlugins } from "./waf-crs-plugins";
 
 export const WAF_HOST_MODES = ["inherit", "off", "detection_only", "block"] as const;
 export type WafHostMode = (typeof WAF_HOST_MODES)[number];
@@ -82,6 +83,14 @@ export function hostWafDifferences(
   if (waf.request_body_limit !== undefined || waf.request_body_in_memory_limit !== undefined) differences.push("body limits");
   if (waf.request_body_limit_action === "ProcessPartial") differences.push("inspects the start of large bodies");
   else if (waf.request_body_limit_action === "Reject") differences.push("rejects large bodies");
+  const crsPlugins = normalizeCrsPlugins(waf.crs_plugins);
+  if (crsPlugins.length > 0) {
+    differences.push(
+      crsPlugins.length === 1
+        ? `${crsPluginLabel(crsPlugins[0])} plugin`
+        : `${crsPlugins.length} CRS plugins`
+    );
+  }
   return differences;
 }
 

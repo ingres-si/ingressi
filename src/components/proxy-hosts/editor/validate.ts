@@ -403,6 +403,7 @@ export function fieldOfServerError(message: string, nameSection: SectionId): { i
     [/^waf\.request_body_in_memory_limit/, "f-waf-memory", "security"],
     [/^waf\.request_body_limit/, "f-waf-body", "security"],
     [/directive|SecRule|SecAction|SecRuleRemove/i, "f-waf-directives", "security"],
+    [/^waf\.crs_plugins|CRS plugins/i, "f-waf-crs-plugins", "security"],
     [/^waf\./, "f-waf-mode", "security"],
     [/^authentik\.bypassSources/, "f-ak-sources", "access"],
     [/^forwardAuth\.bypassSources/, "f-fa-sources", "access"],

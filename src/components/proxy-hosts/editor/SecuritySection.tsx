@@ -4,9 +4,11 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import Link from "next/link";
-import { ChevronDown, Plus } from "lucide-react";
+import { Check, ChevronDown, ChevronsUpDown, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AppDialog } from "@/components/ui/AppDialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { WafExclusionDialog, type WafExclusionDraft, type WafExclusionEditing, type WafRuleOption } from "@/app/(dashboard)/waf/WafExclusionDialog";
 import { deleteWafExclusionAction } from "@/app/(dashboard)/waf/actions";
 import type { EditorWafExclusion } from "./types";
@@ -15,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { RATE_LIMIT_KEYS, RATE_LIMIT_KEY_LABELS, RATE_LIMIT_LIMITS, RATE_LIMIT_METHODS, type RateLimitKey } from "@/lib/rate-limit-rules";
 import { appendQuickTemplate, HOST_TEMPLATE_ID_OFFSET, WAF_QUICK_TEMPLATES } from "@/lib/waf-quick-templates";
+import { normalizeCrsPlugins, WAF_CRS_PLUGINS, type WafCrsPluginId } from "@/lib/waf-crs-plugins";
 import type { WafHostMode } from "@/lib/waf-host-mode";
 import { AddButton, EditorCard, Field, FieldError, RemoveButton, TextField, ToggleRow, WasHint, useEditor, useFieldProps } from "./fields";
 import { NativeSelect, SegmentedField, SelectField } from "./controls";
@@ -66,6 +69,155 @@ function hostEventsHref(domains: readonly string[]): string | null {
   return `/security?kind=waf&filters=${encodeURIComponent(JSON.stringify([{ dim: "host", op: "is", value: domain }]))}`;
 }
 
+/** Searchable multi-select combobox with removable chips for bundled OWASP CRS app plugins. */
+function CrsPluginsPicker({
+  selected,
+  disabled,
+  canWriteWaf,
+  loadCrs,
+  onChange,
+}: {
+  selected: readonly WafCrsPluginId[];
+  disabled: boolean;
+  canWriteWaf: boolean;
+  loadCrs: boolean;
+  onChange: (next: WafCrsPluginId[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const selectedSet = new Set(selected);
+  const selectedPlugins = WAF_CRS_PLUGINS.filter((plugin) => selectedSet.has(plugin.id));
+
+  const toggle = (pluginId: WafCrsPluginId) => {
+    onChange(
+      normalizeCrsPlugins(
+        selectedSet.has(pluginId)
+          ? selected.filter((id) => id !== pluginId)
+          : [...selected, pluginId]
+      )
+    );
+  };
+
+  return (
+    <div id="f-waf-crs-plugins" className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[13px] font-medium">CRS app plugins</span>
+        {selectedPlugins.length > 0 && !disabled && (
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            className="text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            Clear all
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {selectedPlugins.length > 0 && (
+          <ul aria-label="Selected CRS app plugins" className="m-0 flex list-none flex-wrap items-center gap-1.5 p-0">
+            {selectedPlugins.map((plugin) => (
+              <li
+                key={plugin.id}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-waf/50 bg-waf/10 pl-2.5 text-xs font-medium text-foreground",
+                  disabled ? "pr-2.5 opacity-60" : "pr-1"
+                )}
+              >
+                <span>{plugin.label}</span>
+                <span className="num text-[11px] opacity-65">{plugin.version}</span>
+                {!disabled && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${plugin.label} plugin`}
+                    onClick={() => toggle(plugin.id)}
+                    className="grid h-6 w-6 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-waf/20 hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <Popover open={disabled ? false : open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            {selectedPlugins.length === 0 ? (
+              <button
+                type="button"
+                disabled={disabled}
+                aria-expanded={open}
+                className="inline-flex h-9 w-full max-w-sm items-center justify-between gap-2 rounded-lg border border-line2 bg-panel px-3 text-[13px] text-muted-foreground transition-colors hover:border-soft/60 hover:text-foreground focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-tint disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <span>Select CRS app plugins…</span>
+                <span className="inline-flex items-center gap-1.5 text-xs text-soft">
+                  <span className="num">{WAF_CRS_PLUGINS.length} available</span>
+                  <ChevronsUpDown className="h-3.5 w-3.5 opacity-60" />
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={disabled}
+                aria-expanded={open}
+                aria-label="Add or manage CRS app plugins"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-line2 bg-panel2 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-soft/60 hover:text-foreground focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-tint disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add plugin
+              </button>
+            )}
+          </PopoverTrigger>
+          <PopoverContent align="start" sideOffset={6} className="w-[360px] max-w-[calc(100vw-2rem)] p-0">
+            <Command>
+              <CommandInput placeholder="Search CRS app plugins…" className="h-9 py-2 text-[13px]" />
+              <CommandList className="max-h-[260px]">
+                <CommandEmpty className="py-5 text-center text-xs text-soft">
+                  No CRS plugin matches.
+                </CommandEmpty>
+                <CommandGroup>
+                  {WAF_CRS_PLUGINS.map((plugin) => {
+                    const active = selectedSet.has(plugin.id);
+                    return (
+                      <CommandItem
+                        key={plugin.id}
+                        value={`${plugin.label} ${plugin.id} ${plugin.description}`}
+                        onSelect={() => toggle(plugin.id)}
+                        className="flex cursor-pointer items-center gap-2.5 px-2.5 py-2"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "grid h-4 w-4 shrink-0 place-items-center rounded border transition-colors",
+                            active ? "border-waf bg-waf text-white" : "border-line2 bg-panel"
+                          )}
+                        >
+                          {active && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-[13px] font-medium text-foreground">{plugin.label}</span>
+                          <span className="truncate text-[11px] text-soft">{plugin.description}</span>
+                        </span>
+                        <span className="num shrink-0 text-[11px] text-soft">{plugin.version}</span>
+                      </CommandItem>
+                    );
+                  })}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
+      </div>
+      <p className="m-0 text-xs text-soft">
+        {!canWriteWaf
+          ? "Changing CRS app plugins needs the waf:write permission."
+          : !loadCrs
+            ? "Enable the OWASP Core Rule Set to select app plugins."
+            : "Official OWASP CRS rule-exclusion presets for this host."}
+      </p>
+      <FieldError id="f-waf-crs-plugins" />
+    </div>
+  );
+}
+
 /** The WAF settings most hosts never change: which rules, body limits and raw directives. */
 function WafAdvanced() {
   const { form, update, data } = useEditor();
@@ -73,13 +225,18 @@ function WafAdvanced() {
   const directivesProps = useFieldProps("f-waf-directives", true);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // Open when something here is not the default, so a change is never hidden.
-  const changed = form.waf.rules === "override" || !form.waf.loadCrs || Boolean(form.waf.bodyLimit || form.waf.bodyMemory) || form.waf.bodyAction !== "inherit" || Boolean(form.wafDirectives.trim());
+  const changed = form.waf.rules === "override" || !form.waf.loadCrs || form.waf.crsPlugins.length > 0 || Boolean(form.waf.bodyLimit || form.waf.bodyMemory) || form.waf.bodyAction !== "inherit" || Boolean(form.wafDirectives.trim());
   const [open, setOpen] = useState(changed);
   // An overriding host takes nothing from the global settings: unset values are Coraza's own.
   const defaultLabel = form.waf.rules === "override" ? "Coraza default" : "Global default";
   const summary = [
     form.waf.rules === "override" ? "own settings only" : null,
     !form.waf.loadCrs ? "Core Rule Set off" : null,
+    form.waf.crsPlugins.length > 0
+      ? form.waf.crsPlugins.length === 1
+        ? "1 CRS plugin"
+        : `${form.waf.crsPlugins.length} CRS plugins`
+      : null,
     form.waf.bodyLimit ? `body ${form.waf.bodyLimit} MiB` : null,
     form.wafDirectives.trim() ? "custom directives" : null,
   ].filter(Boolean);
@@ -124,6 +281,13 @@ function WafAdvanced() {
             onChange={(loadCrs) => setWaf({ loadCrs })}
           />
         </div>
+        <CrsPluginsPicker
+          selected={form.waf.crsPlugins}
+          disabled={!form.waf.loadCrs || !data.canWriteWaf}
+          canWriteWaf={Boolean(data.canWriteWaf)}
+          loadCrs={form.waf.loadCrs}
+          onChange={(crsPlugins) => setWaf({ crsPlugins })}
+        />
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(190px,100%),1fr))] gap-x-4 gap-y-3">
           <TextField id="f-waf-body" label="Max request body, MiB" value={form.waf.bodyLimit} onChange={(bodyLimit) => setWaf({ bodyLimit })} placeholder={defaultLabel} inputMode="numeric" mono />
           <TextField id="f-waf-memory" label="Buffered in memory, MiB" value={form.waf.bodyMemory} onChange={(bodyMemory) => setWaf({ bodyMemory })} placeholder={defaultLabel} inputMode="numeric" mono />

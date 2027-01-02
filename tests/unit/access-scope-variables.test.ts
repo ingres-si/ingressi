@@ -162,3 +162,64 @@ describe("access-scope secret header guards", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("access-scope CRS plugins guard", () => {
+  const editor = makeEditorAccess();
+  const wafEditor: Access = {
+    ...editor,
+    permissions: new Set(["proxy_hosts:read", "proxy_hosts:write", "waf:write"]),
+  };
+  const admin = adminAccess(1);
+
+  it("blocks non-admins without waf:write from setting, changing, removing, or corrupting crs_plugins", async () => {
+    await expect(
+      assertProxyHostWriteAllowed(editor, { waf: { enabled: true, crs_plugins: ["nextcloud"] } }, null)
+    ).rejects.toThrow(/CRS plugins needs the waf:write permission/);
+
+    const existing = makeHost({ waf: { enabled: true, load_owasp_crs: true, crs_plugins: ["nextcloud"] } });
+    await expect(
+      assertProxyHostWriteAllowed(editor, { waf: { enabled: true, crs_plugins: ["wordpress"] } }, existing)
+    ).rejects.toBeInstanceOf(ScopeError);
+    await expect(
+      assertProxyHostWriteAllowed(editor, { waf: { enabled: true, crs_plugins: [] } }, existing)
+    ).rejects.toBeInstanceOf(ScopeError);
+    await expect(
+      assertProxyHostWriteAllowed(editor, { waf: { enabled: true, crs_plugins: ["../evil" as never] } }, existing)
+    ).rejects.toBeInstanceOf(ScopeError);
+    await expect(
+      assertProxyHostWriteAllowed(editor, { waf: { enabled: true, crs_plugins: "nextcloud" as never } }, existing)
+    ).rejects.toBeInstanceOf(ScopeError);
+  });
+
+  it("allows non-admins without waf:write to edit unrelated fields or keep equivalent plugins", async () => {
+    const existing = makeHost({
+      waf: { enabled: true, load_owasp_crs: true, crs_plugins: ["nextcloud", "wordpress"] },
+    });
+
+    await expect(
+      assertProxyHostWriteAllowed(editor, { name: "Renamed" }, existing)
+    ).resolves.toBeUndefined();
+
+    await expect(
+      assertProxyHostWriteAllowed(
+        editor,
+        { waf: { enabled: true, load_owasp_crs: true, crs_plugins: ["wordpress", "nextcloud"] } },
+        existing
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it("allows users with waf:write and admins to set, change, and clear crs_plugins", async () => {
+    const existing = makeHost({ waf: { enabled: true, load_owasp_crs: true, crs_plugins: ["nextcloud"] } });
+
+    await expect(
+      assertProxyHostWriteAllowed(wafEditor, { waf: { enabled: true, crs_plugins: ["nextcloud", "phpmyadmin"] } }, existing)
+    ).resolves.toBeUndefined();
+    await expect(
+      assertProxyHostWriteAllowed(wafEditor, { waf: { enabled: true, crs_plugins: [] } }, existing)
+    ).resolves.toBeUndefined();
+    await expect(
+      assertProxyHostWriteAllowed(admin, { waf: { enabled: true, crs_plugins: ["drupal"] } }, null)
+    ).resolves.toBeUndefined();
+  });
+});

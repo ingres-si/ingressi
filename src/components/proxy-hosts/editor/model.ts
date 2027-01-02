@@ -28,6 +28,7 @@ import { hasSecretReferences } from "@/lib/config-variables-resolve";
 import type { AuthentikSettings, ForwardAuthSettings, GeoBlockSettings } from "@/lib/settings";
 import type { RateLimitKey } from "@/lib/rate-limit-rules";
 import { hostModeOf, withHostMode, type WafHostMode } from "@/lib/waf-host-mode";
+import { normalizeCrsPlugins, type WafCrsPluginId } from "@/lib/waf-crs-plugins";
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -173,6 +174,7 @@ export type WafForm = {
   mode: WafHostMode;
   rules: "merge" | "override";
   loadCrs: boolean;
+  crsPlugins: WafCrsPluginId[];
   bodyLimit: string;
   bodyMemory: string;
   bodyAction: "inherit" | "Reject" | "ProcessPartial";
@@ -666,6 +668,7 @@ function wafForm(waf: WafHostConfig | null | undefined, globalCrs: boolean | und
     mode: hostModeOf(waf),
     rules,
     loadCrs: waf?.load_owasp_crs ?? (rules === "override" ? false : globalCrs ?? true),
+    crsPlugins: normalizeCrsPlugins(waf?.crs_plugins),
     bodyLimit: mibText(waf?.request_body_limit),
     bodyMemory: mibText(waf?.request_body_in_memory_limit),
     bodyAction: waf?.request_body_limit_action ?? "inherit",
@@ -836,8 +839,11 @@ export function copyHostForm(
       },
     }));
   }
-  // Custom WAF directives need waf:write (assertProxyHostWriteAllowed).
-  if (options.canSetWafDirectives === false) form.wafDirectives = "";
+  // Custom WAF directives and CRS plugins need waf:write (assertProxyHostWriteAllowed).
+  if (options.canSetWafDirectives === false) {
+    form.wafDirectives = "";
+    form.waf.crsPlugins = [];
+  }
   if (!options.canChooseTrust) {
     form.mtls = { enabled: false, certIds: [], roleIds: [], protectedPaths: "", excludedPaths: "", trustMode: "identity", caIds: [] };
   }
@@ -917,10 +923,14 @@ function mibBytes(value: string): number | undefined {
  */
 function wafInput(form: HostForm, saved: HostForm, baseWaf: WafHostConfig | null | undefined, creating: boolean): WafHostConfig | undefined {
   const changed = <K extends keyof WafForm>(key: K) => form.waf[key] !== saved.waf[key];
+  const crsPluginsChanged = canonical(form.waf.crsPlugins) !== canonical(saved.waf.crsPlugins);
   const directivesChanged = form.wafDirectives !== saved.wafDirectives;
   const excludedChanged = canonical(form.wafExcluded) !== canonical(saved.wafExcluded);
   const anyChanged =
-    (Object.keys(form.waf) as (keyof WafForm)[]).some((key) => changed(key)) || directivesChanged || excludedChanged;
+    (Object.keys(form.waf) as (keyof WafForm)[]).some((key) => key !== "crsPlugins" && changed(key)) ||
+    crsPluginsChanged ||
+    directivesChanged ||
+    excludedChanged;
   if (!baseWaf && !anyChanged) return undefined;
 
   let next: WafHostConfig = { ...(baseWaf ?? {}) };
@@ -929,6 +939,10 @@ function wafInput(form: HostForm, saved: HostForm, baseWaf: WafHostConfig | null
   // A host that overrides the global settings inherits nothing: what the form
   // shows is what it gets. A merging host inherits the global value until changed.
   if (changed("loadCrs") || form.waf.rules === "override") next.load_owasp_crs = form.waf.loadCrs;
+  if (crsPluginsChanged || (creating && form.waf.crsPlugins.length > 0)) {
+    if (form.waf.crsPlugins.length > 0) next.crs_plugins = [...form.waf.crsPlugins];
+    else delete next.crs_plugins;
+  }
   const setBytes = (key: "request_body_limit" | "request_body_in_memory_limit", value: string) => {
     const bytes = mibBytes(value);
     if (bytes === undefined) delete next[key];
