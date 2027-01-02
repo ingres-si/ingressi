@@ -19,9 +19,9 @@ RUN bun install --frozen-lockfile --ignore-scripts
 # pinned release, checked against its published SHA-256 before use.
 FROM base AS litestream
 ARG TARGETARCH
-ARG LITESTREAM_VERSION=0.5.20
-ARG LITESTREAM_SHA256_AMD64=4e1688865b0b3e064de9ca3c6b4145389c4835b05c416e584f034b9c3bf424f6
-ARG LITESTREAM_SHA256_ARM64=3d6161620c67fbaa040e17a3cc829216199ecb6b0e0773d77ea93b0c75230328
+ARG LITESTREAM_VERSION=0.5.22
+ARG LITESTREAM_SHA256_AMD64=6e2fc603fd43f5d25ec6a2f713223f49b3538e3993c2846423b72f2791b445a2
+ARG LITESTREAM_SHA256_ARM64=de56caec7099680adaf9984104215d2a9e7505f7fe66a2b53b134fdd024c6ac2
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     curl \

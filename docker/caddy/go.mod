@@ -29,8 +29,8 @@ require (
 	github.com/caddy-dns/vultr v0.0.0-20250723121531-55bf3e9768be
 	github.com/caddyserver/caddy/v2 v2.11.9
 	github.com/corazawaf/coraza-caddy/v2 v2.7.1
-	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.8.2
-	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.31.0
+	github.com/corazawaf/coraza-coreruleset/coraza/v3 v3.9.0
+	github.com/corazawaf/coraza-coreruleset/crs/v4 v4.32.0
 	github.com/corazawaf/coraza/v3 v3.9.0
 	github.com/fuomag9/caddy-blocker-plugin v0.0.0-20261229223727-8c2d728a072f
 	github.com/jcchavezs/mergefs v0.1.1
