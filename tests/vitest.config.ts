@@ -1,5 +1,4 @@
 import { defineConfig } from 'vitest/config';
-import tsconfigPaths from 'vite-tsconfig-paths';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { listTestFiles, postgresTestFiles, readSqliteOnlyList } from './helpers/database-test-files';
@@ -40,8 +39,8 @@ const withPostgres = process.env.TEST_DB_DIALECT === 'postgres';
 const pgRun = (process.env.INGRESSI_PG_TEST_RUN ??= randomBytes(4).toString('hex'));
 
 export default defineConfig({
-  plugins: [tsconfigPaths({ root })],
   resolve: {
+    tsconfigPaths: true,
     alias: {
       // bun:sqlite is a Bun built-in unavailable in Node.js/Vitest. Redirect both
       // the protocol import and the drizzle bun-sqlite adapter to their better-sqlite3
