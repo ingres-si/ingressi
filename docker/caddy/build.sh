@@ -65,6 +65,21 @@ set -- "$@" --replace "github.com/klauspost/compress=github.com/klauspost/compre
 jose_v3_version="$(module_version github.com/go-jose/go-jose/v3)"
 set -- "$@" --replace "github.com/go-jose/go-jose/v3=github.com/go-jose/go-jose/v3@$jose_v3_version"
 
+# OpenTelemetry-Go OTLP exporters pinned past CVE-2026-162186 / CVE-2026-162188 /
+# CVE-2026-162195 until Caddy upgrades its upstream OTel dependency.
+for otel_mod in \
+  go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc \
+  go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp \
+  go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc \
+  go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp \
+  go.opentelemetry.io/otel/exporters/otlp/otlptrace \
+  go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc \
+  go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp
+do
+  otel_version="$(module_version "$otel_mod")"
+  set -- "$@" --replace "$otel_mod=$otel_mod@$otel_version"
+done
+
 # Local Coraza audit log redaction plugin (docker/caddy/wafaudit).
 set -- "$@" --with "github.com/ingres-si/ingressi/docker/caddy/wafaudit"
 set -- "$@" --replace "github.com/ingres-si/ingressi/docker/caddy=$(pwd)"
